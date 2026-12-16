@@ -1,0 +1,59 @@
+// All coordinates use the source image's top-left origin. Rotate in pixels,
+// since normalized texture coordinates distort circles in non-square videos.
+export function createRenderer(canvas) {
+  const gl = canvas.getContext('webgl', {alpha: false, antialias: false, preserveDrawingBuffer: false})
+  if (!gl) throw new Error('WebGL is unavailable. Enable graphics acceleration or try another browser.')
+  function compile(type, code) {
+    const shader = gl.createShader(type)
+    gl.shaderSource(shader, code)
+    gl.compileShader(shader)
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+    return shader
+  }
+  const program = gl.createProgram()
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, `
+    attribute vec2 position;
+    varying vec2 uv;
+    void main() {
+      gl_Position = vec4(position, 0.0, 1.0);
+      uv = vec2(position.x + 1.0, 1.0 - position.y) * 0.5;
+    }`))
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `
+    precision highp float;
+    uniform sampler2D frame;
+    uniform vec2 size, center, rotation;
+    varying vec2 uv;
+    void main() {
+      vec2 p = (uv - center) * size;
+      vec2 src = center + vec2(rotation.x*p.x - rotation.y*p.y,
+                                rotation.y*p.x + rotation.x*p.y) / size;
+      if (any(lessThan(src, vec2(0.0))) || any(greaterThan(src, vec2(1.0))))
+        gl_FragColor = vec4(0., 0., 0., 1.);
+      else gl_FragColor = texture2D(frame, src);
+    }`))
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
+  gl.useProgram(program)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW)
+  const attrib = gl.getAttribLocation(program, 'position')
+  gl.enableVertexAttribArray(attrib)
+  gl.vertexAttribPointer(attrib, 2, gl.FLOAT, false, 0, 0)
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+  for (const coord of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, coord, gl.CLAMP_TO_EDGE)
+  for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR)
+  const uniforms = Object.fromEntries(['size','center','rotation'].map(key => [key, gl.getUniformLocation(program,key)]))
+  return function render(video, center, phase) {
+    const {videoWidth: width, videoHeight: height} = video
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width
+      canvas.height = height
+    }
+    gl.viewport(0, 0, width, height)
+    gl.uniform2f(uniforms.size, width, height)
+    gl.uniform2f(uniforms.center, center.x, center.y)
+    gl.uniform2f(uniforms.rotation, Math.cos(phase), Math.sin(phase))
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+}

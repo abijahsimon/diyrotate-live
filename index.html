@@ -1,108 +1,39 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101619">
-  <title>DIYrotate · Rotating reference frames</title>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb"><title>DIYrotate — Spin Lab</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="viewer.js"></script>
 </head>
 <body>
-  <header>
-    <h1><span class="logo" aria-hidden="true"></span>DIY<span>rotate</span></h1>
-    <a class="classroom" href="https://diynamics.science/" target="_blank" rel="noopener">DIYnamics.science ↗</a>
-  </header>
+  <header class="topbar"><div class="brand"><span class="brand-mark">↻</span><span>DIY<span class="brand-accent">rotate</span><small>SPIN LAB</small></span></div><a class="classroom" href="https://diynamics.science/" target="_blank" rel="noopener">DIYnamics.science ↗</a></header>
   <main>
-    <div class="toolbar">
-      <nav aria-label="Experiment">
-        <button id="sourceBtn" aria-controls="sourcePanel" aria-expanded="true">Source</button>
-        <button id="calibrateBtn" aria-controls="calibration" aria-expanded="false">Calibrate</button>
-        <button id="observeBtn" aria-pressed="false">Observe</button>
-      </nav>
-      <div class="telemetry">
-        <span id="sourceName">Demo preview</span>
-        <button id="stopBtn" hidden>Stop video</button>
-        <span id="lock" hidden></span>
-        <span id="rate"></span>
-      </div>
-    </div>
-    <section id="sourcePanel" class="panel" aria-label="Video source">
-      <h2>Choose a source</h2>
-      <div class="group">
-        <button id="cameraBtn" class="primary">Use camera</button>
-        <button id="fileBtn">Open video</button>
-        <input id="fileInput" type="file" accept="video/*" hidden>
-        <button id="demoBtn">Try a demo</button>
-      </div>
-      <small>Video stays on this device.</small>
+    <section class="intro"><div><h1>Rotating reference frames</h1><p class="subhead">Watch the same experiment from the laboratory and from the spinning platform.</p></div><button id="demoBtn" class="button quiet" type="button">▶ <span>Try a demo</span></button></section>
+    <section class="workspace" aria-label="Rotation workspace">
+      <aside class="controls card">
+        <div class="section-heading"><div><h2>Video source</h2><p>Start a camera or choose a clip.</p></div></div>
+        <div class="source-actions"><button id="cameraBtn" class="button primary" type="button">◉ <span>Use camera</span></button><button id="fileBtn" class="button secondary" type="button">↑ <span>Choose video</span></button><input id="fileInput" type="file" accept="video/*" hidden></div>
+        <button id="stopBtn" class="text-button" type="button">■ Stop video</button>
+        <hr>
+        <div class="section-heading"><div><h2>Rotation settings</h2><p>Enter the platform’s speed and direction as seen by the camera.</p></div></div>
+        <label class="field-label" for="rpmInput">Rotation speed <span class="unit">RPM</span></label><div class="rpm-row"><input id="rpmInput" type="number" required value="6" min="0" step="any" inputmode="decimal"><span class="rpm-note">revolutions / min</span></div>
+        <fieldset class="direction"><legend>Direction</legend><label><input type="radio" name="direction" id="directionCCW" value="ccw"><span>↶ Counterclockwise</span></label><label><input type="radio" name="direction" id="directionCW" value="cw" checked><span>↷ Clockwise</span></label></fieldset>
+        <hr>
+        <div class="section-heading"><div><h2>Rotation center</h2><p>Click the lab view or use arrow keys.</p></div></div>
+        <div class="center-readout"><span class="target-icon">◎</span><span>Rotation center</span><output id="centerReadout">Click video to set</output></div>
+        <div class="key-hint" aria-hidden="true"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd><span>fine tune</span></div>
+        <hr>
+        <div class="section-heading compact"><div><h2>Marker tracking</h2><p>Select a colored dot on the rim to follow the platform automatically.</p></div></div>
+        <details><summary>Which marker should I use?</summary><p>Use the orange dot in the demo. On a real platform, attach a bright sticker near the edge and set the center on the axle. Choose a color that appears only once around the rim.</p></details>
+        <div class="marker-actions"><button id="markerPickBtn" class="button secondary" type="button">＋ Pick marker</button><button id="markerResetBtn" class="button quiet" type="button">Use manual RPM</button></div>
+        <div class="bottom-actions"><button id="recordBtn" class="button secondary" type="button">Record rotating view</button><a id="exportLink" class="button primary" aria-disabled="true" href="#" download hidden>↓ <span>Export video</span></a></div>
+      </aside>
+      <section class="views" aria-label="Video views">
+        <article class="view-card card"><header class="view-header"><div><div><h2>Laboratory frame</h2><p><span id="labHint">Camera view · select the center here</span></p></div></div><button id="fullscreenBtn" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button></header><div id="labStage" class="media-stage lab-stage" tabindex="0" role="application" aria-label="Laboratory frame. Click to place rotation center; arrow keys fine tune."><video id="labVideo" playsinline muted></video><div id="crosshair" class="crosshair" aria-hidden="true"><i></i></div></div></article>
+        <article class="view-card card"><header class="view-header"><div><div><h2>Rotating frame</h2><p>Corrected view · turns with the platform</p></div></div></header><div id="canvasStage" class="media-stage corrected-stage"><canvas id="correctedCanvas" aria-label="Corrected video view"></canvas><div class="empty-overlay" id="emptyState"><span>↻</span><strong>Corrected frame</strong><small>Use a camera, open a video, or try the demo.</small></div></div></article>
+        <div class="view-footer"><span><i class="live-dot"></i> <span id="statusText" role="status" aria-live="polite">Ready when you are</span></span><span class="privacy">Your video stays on this device</span></div>
+      </section>
     </section>
-    <section id="calibration" class="panel" aria-label="Rotation correction" hidden>
-      <div class="block">
-        <h2>Rotation center</h2>
-        <div class="group"><button id="centerBtn">Recenter</button><output id="centerReadout">50%, 50%</output></div>
-      </div>
-      <div class="block">
-        <h2>Rotation correction</h2>
-        <div class="group" role="group" aria-label="Correction mode">
-          <button id="manualMode" aria-pressed="true">Manual RPM</button>
-          <button id="autoMode" aria-pressed="false">Auto tracking</button>
-        </div>
-      </div>
-      <div id="manualPanel" class="block">
-        <label for="rpmInput">Platform speed and direction</label>
-        <div class="group">
-          <label class="number"><input type="number" id="rpmInput" required min="0" step="any" value="6" inputmode="decimal"> RPM</label>
-          <label class="direction"><input type="radio" name="direction" id="directionCW" aria-label="Clockwise" checked><span>↻ <span class="wide">Clockwise</span><abbr title="Clockwise">CW</abbr></span></label>
-          <label class="direction"><input type="radio" name="direction" id="directionCCW" aria-label="Counterclockwise"><span>↺ <span class="wide">Counterclockwise</span><abbr title="Counterclockwise">CCW</abbr></span></label>
-        </div>
-      </div>
-      <div id="autoPanel" class="block" hidden>
-        <details>
-          <summary>Which marker should I use?</summary>
-          <p>Use the orange dot in the demo. On a real platform, place a bright sticker near the rim. Pick a color that appears only once around the circle. Set the center on the axle first.</p>
-        </details>
-        <div class="group">
-          <button id="markerPickBtn" class="primary">Pick marker</button>
-          <span id="swatch" aria-label="Selected marker color" role="img" hidden></span><span id="measurement"></span>
-        </div>
-      </div>
-    </section>
-    <section class="views" aria-label="Reference frames">
-      <div class="screens">
-        <article id="labView">
-          <h2>Laboratory frame <span id="labHint">Fixed camera</span></h2>
-          <div id="labStage" class="stage" tabindex="-1">
-            <video id="labVideo" muted playsinline></video>
-            <canvas class="preview" width="768" height="512" aria-label="Preview of a rotating platform"></canvas>
-            <div id="crosshair" hidden></div>
-            <div id="markerBox" hidden></div>
-            <canvas id="loupe" width="112" height="112" hidden></canvas>
-            <span id="prompt" hidden></span>
-          </div>
-        </article>
-        <article>
-          <h2>Rotating frame <span>Corrected view</span></h2>
-          <div id="canvasStage" class="stage">
-            <canvas id="correctedCanvas" aria-label="Video corrected for platform rotation"></canvas>
-            <canvas class="preview" width="768" height="512" aria-label="Preview of the platform in the rotating frame"></canvas>
-          </div>
-        </article>
-      </div>
-      <button id="exitPresentation" hidden>Exit presentation</button>
-    </section>
-    <div class="actions">
-      <div class="group" role="group" aria-label="View">
-        <button id="compareBtn" aria-pressed="true">Compare</button>
-        <button id="focusBtn" aria-pressed="false">Focus</button>
-        <button id="fullscreenBtn">Present</button>
-      </div>
-      <div class="group">
-        <a id="exportLink" download hidden>Export video</a>
-        <button id="recordBtn" disabled>Record rotating view</button>
-      </div>
-    </div>
-    <p id="statusText" role="status">Try the demo to see why the orange dot stays still in the rotating frame.</p>
   </main>
-</body>
-</html>
+</body></html>

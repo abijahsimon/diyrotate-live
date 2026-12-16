@@ -1,50 +1,6 @@
 // Coordinates are fractions of image edges (x right, y down). Phase is
 // clockwise platform motion in radians. No dependency on browser or frame rate.
 const TAU = 2 * Math.PI
-
-// Fit observed bearings over a short window. Consecutive observations are
-// unwrapped by their shortest angular difference, without consulting the dial.
-export function createRateMeter() {
-  const windowSeconds = 1, maxGap = .4, minDuration = .25
-  let samples = [], lastPhase = null, unwrapped = 0
-  function reset() {
-    samples = []
-    lastPhase = null
-    unwrapped = 0
-  }
-  function sample(phaseRadians, timeSeconds) {
-    if (!Number.isFinite(phaseRadians) || !Number.isFinite(timeSeconds)) {
-      reset()
-      return null
-    }
-    const previous = samples.at(-1)
-    if (previous && (timeSeconds < previous.time || timeSeconds - previous.time > maxGap)) reset()
-    else if (previous && timeSeconds === previous.time) return null
-    if (lastPhase === null) unwrapped = phaseRadians
-    else {
-      const delta = phaseRadians - lastPhase
-      unwrapped += Math.atan2(Math.sin(delta), Math.cos(delta))
-    }
-    lastPhase = phaseRadians
-    samples.push({time: timeSeconds, phase: unwrapped})
-    while (samples.length > 1 && timeSeconds - samples[0].time > windowSeconds) samples.shift()
-    if (samples.length < 3 || timeSeconds - samples[0].time < minDuration) return null
-    // Center the fit near the latest time and phase for numerical stability.
-    let meanT = 0, meanP = 0
-    for (const s of samples) { meanT += s.time - timeSeconds; meanP += s.phase - unwrapped }
-    meanT /= samples.length
-    meanP /= samples.length
-    let covariance = 0, variance = 0
-    for (const s of samples) {
-      const dt = s.time - timeSeconds - meanT
-      covariance += dt * (s.phase - unwrapped - meanP)
-      variance += dt * dt
-    }
-    return variance > 0 ? covariance / variance * 60 / TAU : null
-  }
-  return {sample, reset}
-}
-
 export function createScience({ rateRpm = 0, center = {x: .5, y: .5} } = {}) {
   let anchorTime = 0, anchorPhase = 0, rate = rateRpm
   let marker = null, lost = false

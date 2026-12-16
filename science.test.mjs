@@ -1,6 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createScience } from './science.js';
+import { createScience, createRateMeter } from './science.js';
+
+test('measured rate unwraps signed bearings at irregular times without a dial prediction', () => {
+  for (const rpm of [-47, 32]) {
+    const meter = createRateMeter();
+    const times = [0, .037, .11, .18, .29, .36, .49, .62, .79, .94, 1.1, 1.27];
+    let rate;
+    for (const t of times) {
+      const p = 2.9 + rpm * 2 * Math.PI / 60 * t;
+      rate = meter.sample(Math.atan2(Math.sin(p), Math.cos(p)), t);
+      if (t < .25) assert.equal(rate, null);
+    }
+    assert.ok(Math.abs(rate - rpm) < 1e-9);
+  }
+});
+
+test('rolling measurement follows drift and reversal and resets across gaps', () => {
+  const meter = createRateMeter();
+  let rate;
+  for (let i = 0; i <= 100; i++) {
+    const t = i / 20;
+    // A gradual acceleration followed by a reversal at t=2.
+    const phase = t < 2 ? .3*t*t : 1.2 - 1.8*(t-2);
+    rate = meter.sample(Math.atan2(Math.sin(phase), Math.cos(phase)), t);
+    if (i === 30) assert.ok(Math.abs(rate - .6 * 60 / (2*Math.PI)) < 1e-9);
+  }
+  assert.ok(Math.abs(rate + 1.8 * 60 / (2*Math.PI)) < 1e-9);
+  assert.equal(meter.sample(0, 6), null);
+  assert.equal(meter.sample(.1, 6.1), null);
+  meter.reset();
+  assert.equal(meter.sample(2, 0), null);
+  assert.equal(meter.sample(NaN, .1), null);
+  assert.equal(meter.sample(3, .2), null);
+});
 
 test('timestamps and signed-rate changes preserve phase continuity', () => {
   const s = createScience({ rateRpm: 60 });

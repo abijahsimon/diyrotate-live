@@ -1,229 +1,285 @@
-import {createRenderer} from './renderer.js'
-import {createScience} from './science.js'
-import {createSource} from './source.js'
-import {recordCanvas} from './recording.js'
+import { createRenderer } from './renderer.js'
+import { createScience } from './science.js'
+import { createSource } from './source.js'
+import { recordCanvas } from './recording.js'
+import { drawPreview } from './demo.js'
 
 const el = id => document.getElementById(id)
-const lab = el('labVideo'), output = el('correctedCanvas'), stage = el('labStage')
-const rpm = el('rpmInput'), clockwise = el('directionCW'), status = el('statusText')
-const record = el('recordBtn'), download = el('exportLink')
-const say = message => { if (status.textContent !== message) status.textContent = message }
-const analysisCanvas = document.createElement('canvas')
-const analysis = analysisCanvas.getContext('2d', {willReadFrequently: true})
-let center = {x: .5, y: .5}, cursor = {...center}
-let science, render, lastTime, active = false, picking = false, tracking = false
-let stopRecording, downloadURL, markerFrame, markerTime, lost = false
-analysisCanvas.className = 'marker-frame'
-analysisCanvas.hidden = true
-stage.insertBefore(analysisCanvas, el('crosshair'))
+const views = document.querySelector('.views')
+const lab = el('labVideo')
+const stage = el('labStage')
+const output = el('correctedCanvas')
+const rpm = el('rpmInput')
+const cropEnabled = el('cropEnabled')
+const size = el('cropSize')
+const guide = el('cropGuide')
+const record = el('recordBtn')
+const download = el('exportLink')
 const canRecord = typeof MediaRecorder !== 'undefined' && !!output.captureStream
-function signedRate() { return Number(rpm.value) * (clockwise.checked ? 1 : -1) }
-function sample() {
-  if (analysisCanvas.width !== 240) analysisCanvas.width = 240
-  const height = Math.max(2, Math.round(240 * lab.videoHeight / lab.videoWidth))
-  if (analysisCanvas.height !== height) analysisCanvas.height = height
-  analysis.drawImage(lab, 0, 0, 240, height)
-  return analysis.getImageData(0, 0, 240, height)
+const previews = document.querySelectorAll('.preview')
+drawPreview(previews[0], -Math.PI / 6)
+drawPreview(previews[1])
+
+let kind = null
+let demoSpeed = null
+let render, science, lastTime, stopRecording, downloadURL
+let center = {x: .5, y: .5}
+// Center coordinates are image fractions. Radius is a fraction of the shorter
+// dimension so the mask stays circular at every source and screen aspect ratio.
+const crop = {x: .5, y: .5, radius: size.valueAsNumber / 200}
+let followsPivot = true
+const clamp = (n, low, high) => Math.max(low, Math.min(high, n))
+function say(message) {
+  el('statusText').textContent = message
 }
-function crosshair(point) {
-  const cross = el('crosshair')
-  cross.style.left = (100 * point.x) + '%'
-  cross.style.top = (100 * point.y) + '%'
+function locate(element, point) {
+  element.style.left = point.x * 100 + '%'
+  element.style.top = point.y * 100 + '%'
 }
-function showActive(playing) {
-  el('emptyState').hidden = playing
-  output.style.visibility = playing ? 'visible' : 'hidden'
-  el('crosshair').hidden = !playing
-  for (const id of ['markerPickBtn', 'markerResetBtn']) el(id).disabled = !playing
-  document.querySelector('.views').style.setProperty('--frame-ratio', playing ? lab.videoWidth/lab.videoHeight : 4/3)
-  const ratio = playing ? lab.videoWidth + ' / ' + lab.videoHeight : '4 / 3'
-  for (const node of [stage, el('canvasStage')]) node.style.aspectRatio = ratio
-  el('centerReadout').value = playing ? '50%, 50%' : 'Choose a source'
+function updateCrop() {
+  const width = kind ? lab.videoWidth : 768
+  const height = kind ? lab.videoHeight : 512
+  if (!width || !height) return
+  const enabled = cropEnabled.checked
+  guide.hidden = size.disabled = !enabled
+  const percent = (size.valueAsNumber - size.min) / (size.max - size.min) * 100
+  size.style.setProperty('--fill', percent + '%')
+  crop.radius = size.valueAsNumber / 200
+  const radius = crop.radius * Math.min(width, height)
+  const target = followsPivot ? center : crop
+  crop.x = clamp(target.x, radius / width, 1 - radius / width)
+  crop.y = clamp(target.y, radius / height, 1 - radius / height)
+  locate(guide, crop)
+  guide.style.width = 2 * radius / width * 100 + '%'
+  // Both display layers use the same circle. The shader independently
+  // masks the recorded pixels, excluding the handles and pivot guides.
+  const clip = enabled ? 'circle(' + (radius / Math.hypot(width,height) * Math.SQRT2 * 100) +
+    '% at ' + crop.x * 100 + '% ' + crop.y * 100 + '%)' : ''
+  previews[1].style.clipPath = output.style.clipPath = clip
+  el('correctedPivot').hidden = enabled &&
+    Math.hypot((center.x-crop.x)*width, (center.y-crop.y)*height) > radius
 }
-let demoSettings
-function markerControls() {
-  el('markerPickBtn').textContent = picking ? 'Cancel selection' : tracking ? 'Replace marker' : 'Pick marker'
-  el('markerResetBtn').hidden = !tracking
-  el('labHint').textContent = picking ? 'Frozen image · select the colored dot' : tracking ? 'Marker synchronization on' : 'Camera view · select the center here'
-  stage.setAttribute('aria-label', picking ? 'Frozen laboratory image. Select the colored dot with arrows and Enter, or press Escape to cancel.' : 'Laboratory frame. Click to place rotation center or adjust with arrow keys.')
+function setCenter(point) {
+  center = point
+  locate(el('pivot'), point)
+  locate(el('correctedPivot'), point)
+  updateCrop()
 }
-function manual() {
-  science?.resetMarker(lastTime ?? 0)
-  analysisCanvas.hidden = true
-  markerFrame = null
-  picking = tracking = lost = false
-  markerControls()
-  crosshair(center)
+function recenter() {
+  followsPivot = true
+  setCenter({x: .5, y: .5})
 }
-function setPoint(point) {
-  if (!active) return
-  if (picking) {
-    const frame = markerFrame
-    if (Math.hypot((point.x-center.x)*frame.width, (point.y-center.y)*frame.height) < 8) {
-      say('Choose a marker farther from the center.'); return
-    }
-    science.setMarker(point, frame.data, frame.width, frame.height, markerTime)
-    if (!science.updateFrame(frame.data, frame.width, frame.height, {timeSeconds:markerTime}).found) {
-      science.resetMarker(markerTime)
-      say('That color appears elsewhere around the rim. Choose a more distinct dot.')
-      return
-    }
-    markerFrame = null
-    analysisCanvas.hidden = true
-    picking = false; tracking = true; lost = false
-    crosshair(center)
-    markerControls()
-    say('Marker synchronization active.')
-  } else {
-    manual()
-    science.setCenter(point)
-    center = point
-    el('centerReadout').value = Math.round(point.x*100) + '%, ' + Math.round(point.y*100) + '%'
-    crosshair(center)
-    say('Center at ' + Math.round(point.x * 100) + '% across, ' + Math.round(point.y * 100) + '% down.')
+el('recenterBtn').onclick = recenter
+cropEnabled.onchange = size.oninput = updateCrop
+
+function imagePoint(event, surface) {
+  const rect = surface.getBoundingClientRect()
+  return {
+    x: clamp((event.clientX - rect.left) / rect.width, 0, 1),
+    y: clamp((event.clientY - rect.top) / rect.height, 0, 1)
   }
 }
-const source = createSource(lab, {
-  onPending(kind) {
-    el('stopBtn').disabled = false
-    say(kind === 'camera' ? 'Opening camera…' : 'Opening video…')
-  },
-  onReady(kind) {
-    if (!render) render = createRenderer(output)
-    active = true
-    center = {x: .5, y: .5}; crosshair(center)
-    if (kind === 'demo') { demoSettings = [rpm.value, clockwise.checked]; el('demoBtn').textContent = 'Exit demo'; rpm.value = '6'; clockwise.checked = true }
-    science = createScience({rateRpm: 0, center})
-    lastTime = undefined
-    record.disabled = !canRecord || !!stopRecording
-    el('stopBtn').disabled = false
-    showActive(true)
-    say(kind === 'demo' ? 'Demo running at 6 RPM clockwise. Watch the orange marker in both views.' : 'Choose the rotation center in the laboratory view.')
-  },
-  onFrame(time) {
-    if (lastTime === undefined) science.setRate(signedRate(), time)
-    lastTime = time
-    if (tracking) {
-      const frame = sample()
-      const result = science.updateFrame(frame.data, frame.width, frame.height, {timeSeconds:time})
-      if (result.lost !== lost) {
-        lost = result.lost
-        say(lost ? 'Marker lost. Using the entered RPM until it returns.' : 'Marker found. Synchronization restored.')
-      }
+function dragOn(element, begin) {
+  element.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary || views.classList.contains('present')) return
+    element.setPointerCapture(event.pointerId)
+    const move = begin(event)
+    element.onpointermove = next => {
+      if (next.pointerId === event.pointerId) move(next)
     }
-    render(lab, center, science.phaseAtTime(time))
-  },
-  onStop() {
-    stopRecording?.()
-    if (demoSettings) {
-      rpm.value = demoSettings[0]
-      el(demoSettings[1] ? 'directionCW' : 'directionCCW').checked = true
-      demoSettings = null
-      el('demoBtn').textContent = 'Try a demo'
-    }
-    active = false
-    manual()
-    record.disabled = true
-    el('stopBtn').disabled = true
-    showActive(false)
-  },
-  onError: say
+  }
+  element.onlostpointercapture = () => { element.onpointermove = null }
+}
+dragOn(stage, event => {
+  const move = next => setCenter(imagePoint(next, stage))
+  move(event)
+  return move
 })
-function start(kind, file) {
-  if (kind !== 'demo' && (rpm.value === '' || !rpm.reportValidity())) {
-    rpm.focus()
-    say('Enter a rotation speed of zero or greater.')
-    return
+dragOn(guide, event => {
+  const surface = el('canvasStage')
+  const rect = surface.getBoundingClientRect()
+  const start = imagePoint(event, surface)
+  const origin = {...crop}
+  const resize = event.target !== guide
+  return next => {
+    const point = imagePoint(next, surface)
+    if (resize) {
+      const dx = (point.x - origin.x) * rect.width
+      const dy = (point.y - origin.y) * rect.height
+      size.value = 200 * Math.hypot(dx,dy) / Math.min(rect.width,rect.height)
+    } else {
+      followsPivot = false
+      crop.x = origin.x + point.x - start.x
+      crop.y = origin.y + point.y - start.y
+    }
+    updateCrop()
   }
-  return source.start(kind, file)
-}
-el('cameraBtn').onclick = () => start('camera')
-el('demoBtn').onclick = () => {
-  if (demoSettings) { source.stop(); say('Demo closed. Use the camera or choose a video.') }
-  else start('demo')
-}
-el('fileInput').onchange = event => {
-  const file = event.target.files[0]
-  if (file) start('file', file)
-  event.target.value = ''
-}
-el('stopBtn').onclick = () => { source.stop(); say('Source stopped.') }
-function rateChanged() {
-  if (rpm.value === '' || !rpm.checkValidity()) return
-  science?.setRate(signedRate(), lastTime ?? 0)
-}
-rpm.oninput = clockwise.onchange = el('directionCCW').onchange = rateChanged
-stage.onclick = event => {
-  const bounds = lab.getBoundingClientRect()
-  const point = {x:(event.clientX-bounds.left)/bounds.width, y:(event.clientY-bounds.top)/bounds.height}
-  if (point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1) setPoint(point)
-}
-stage.onkeydown = event => {
-  if (!active) return
-  if (picking && event.key === 'Escape') { el('markerPickBtn').click(); el('markerPickBtn').focus(); return }
-  if (picking && ['Enter',' '].includes(event.key)) {
-    event.preventDefault(); setPoint(cursor); return
-  }
+})
+function arrowMove(event, point, change) {
   const delta = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[event.key]
   if (!delta) return
   event.preventDefault()
-  const point = picking ? cursor : center
   const step = event.shiftKey ? 10 : 1
-  cursor = {x:Math.max(0,Math.min(1,point.x+delta[0]*step/lab.videoWidth)), y:Math.max(0,Math.min(1,point.y+delta[1]*step/lab.videoHeight))}
-  if (picking) crosshair(cursor)
-  else setPoint(cursor)
+  change({
+    x: clamp(point.x + delta[0] * step / (lab.videoWidth || 768), 0, 1),
+    y: clamp(point.y + delta[1] * step / (lab.videoHeight || 512), 0, 1)
+  })
 }
-el('markerPickBtn').onclick = () => {
-  if (!active) return
-  if (picking) { manual(); say('Selection canceled. Using manual RPM.'); return }
-  manual()
-  markerFrame = sample()
-  markerTime = lastTime
-  analysisCanvas.hidden = false
-  picking = true
-  markerControls()
-  cursor = {...center}
-  stage.focus()
-  say('On the frozen laboratory image, select the rim marker or use arrows and Enter. Shift moves ten pixels.')
+stage.onkeydown = event => arrowMove(event, center, setCenter)
+guide.onkeydown = event => arrowMove(event, crop, point => {
+  followsPivot = false
+  Object.assign(crop, point)
+  updateCrop()
+})
+function changeRate() {
+  if (rpm.validity.valid) science?.setRate(rpm.valueAsNumber, lastTime ?? 0)
 }
-el('markerResetBtn').onclick = () => { manual(); say('Using the entered RPM and direction.') }
+rpm.oninput = changeRate
+rpm.onchange = () => rpm.reportValidity()
+rpm.onkeydown = event => {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  event.preventDefault()
+  const step = event.shiftKey ? 1 : .1
+  const value = rpm.valueAsNumber || 0
+  rpm.value = Number((value + (event.key === 'ArrowUp' ? step : -step)).toFixed(8))
+  changeRate()
+}
+
+function updateRatio() {
+  views.style.setProperty('--ratio', lab.videoWidth && kind ? lab.videoWidth/lab.videoHeight : 1.5)
+  updateCrop()
+}
+lab.onresize = updateRatio
+function updateSourceControls(pending) {
+  const current = pending || kind
+  const camera = current === 'camera'
+  const file = current === 'file'
+  el('cameraBtn').textContent = camera ? pending ? 'Cancel' : 'Stop camera' : 'Use camera'
+  el('fileLabel').textContent = file ? pending ? 'Cancel' : 'Stop video' : 'Choose video'
+  el('uploadIcon').toggleAttribute('hidden', file)
+  el('demoBtn').textContent = current === 'demo' ? 'Exit demo' : 'Try a demo'
+  document.body.classList.toggle('playing', !!kind)
+  document.body.classList.toggle('demo', kind === 'demo')
+  record.disabled = !kind || !canRecord || !!stopRecording
+}
+let pending = null
+const source = createSource(lab, {
+  onPending(type) {
+    pending = type
+    updateSourceControls(type)
+    say(type === 'camera' ? 'Opening camera…' : 'Opening video…')
+  },
+  onReady(type) {
+    if (!render) render = createRenderer(output)
+    pending = null
+    kind = type
+    if (kind === 'demo') {
+      demoSpeed = rpm.value
+      rpm.value = '6'
+    }
+    science = createScience()
+    lastTime = undefined
+    cropEnabled.checked = kind === 'demo'
+    size.value = size.defaultValue
+    recenter()
+    updateRatio()
+    updateSourceControls()
+    say('')
+  },
+  onFrame(time) {
+    if (lastTime === undefined) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time)
+    lastTime = time
+    render(lab, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null)
+  },
+  onStop() {
+    stopRecording?.()
+    if (demoSpeed !== null) rpm.value = demoSpeed
+    demoSpeed = null
+    pending = kind = science = null
+    cropEnabled.checked = true
+    size.value = size.defaultValue
+    recenter()
+    updateRatio()
+    updateSourceControls()
+    say('')
+  },
+  onError: say
+})
+function choose(type) {
+  if ((pending || kind) === type) {
+    source.stop()
+    return
+  }
+  if (!rpm.reportValidity()) return
+  if (type === 'file') el('fileInput').click()
+  else source.start(type)
+}
+el('cameraBtn').onclick = () => choose('camera')
+el('fileBtn').onclick = () => choose('file')
+el('demoBtn').onclick = () => choose('demo')
+el('fileInput').onchange = event => {
+  const file = event.target.files[0]
+  if (file) source.start('file', file)
+  event.target.value = ''
+}
+
+function recordLabel(label, recording) {
+  record.setAttribute('aria-label', label)
+  record.title = label
+  record.setAttribute('aria-pressed', String(recording))
+}
+function exportVideo(blob) {
+  if (downloadURL) URL.revokeObjectURL(downloadURL)
+  downloadURL = URL.createObjectURL(blob)
+  download.href = downloadURL
+  const extension = blob.type.includes('mp4') ? '.mp4' : '.webm'
+  download.download = 'DIYrotate-' + new Date().toISOString().replace(/:/g,'-') + extension
+  download.hidden = false
+  say('Recording ready to export.')
+}
+if (!canRecord) recordLabel('Recording unavailable in this browser', false)
 record.onclick = () => {
-  if (stopRecording) { stopRecording(); return }
+  if (stopRecording) {
+    record.disabled = true
+    stopRecording()
+    return
+  }
   try {
-    stopRecording = recordCanvas(output, blob => {
-      if (downloadURL) URL.revokeObjectURL(downloadURL)
-      downloadURL = URL.createObjectURL(blob)
-      download.href = downloadURL
-      download.download = 'DIYrotate-' + new Date().toISOString().replace(/:/g,'-') + (blob.type.includes('mp4') ? '.mp4' : '.webm')
-      download.hidden = false
-      say('Recording ready to download.')
-    }, () => {
+    stopRecording = recordCanvas(output, exportVideo, () => {
       stopRecording = null
-      record.textContent = 'Record rotating view'
-      record.disabled = !active || !canRecord
+      recordLabel('Record rotating view', false)
+      record.disabled = !kind
     }, say)
-    record.textContent = 'Stop recording'
-    say('Recording the corrected view.')
+    recordLabel('Stop recording', true)
+    say('Recording the rotating frame.')
   } catch (error) { say('Recording unavailable. ' + error.message) }
 }
-el('fullscreenBtn').onclick = async () => {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen()
-    else await document.querySelector('.views').requestFullscreen()
-  } catch { say('Fullscreen is unavailable in this browser.') }
+function present(enabled) {
+  views.classList.toggle('present', enabled)
+  const label = enabled ? 'Exit fullscreen' : 'Enter fullscreen'
+  el('fullscreenBtn').title = label
+  el('fullscreenBtn').setAttribute('aria-label', label)
 }
+el('fullscreenBtn').onclick = async () => {
+  if (document.fullscreenElement) return document.exitFullscreen()
+  if (views.classList.contains('present')) return present(false)
+  present(true)
+  try {
+    await views.requestFullscreen()
+  } catch {
+    // Keep the viewport-filling layout on devices without native fullscreen.
+    el('fullscreenBtn').focus()
+  }
+}
+document.addEventListener('fullscreenchange', () => present(!!document.fullscreenElement))
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.fullscreenElement) present(false)
+})
 output.addEventListener('webglcontextlost', event => {
-  event.preventDefault(); source.stop(); render = null; say('Graphics interrupted. Restart the source when graphics recover.')
+  event.preventDefault()
+  source.stop()
+  render = null
+  say('Graphics interrupted. Restart the source when graphics recover.')
 })
 window.addEventListener('pagehide', () => source.stop())
-
-el('fileBtn').onclick = () => el('fileInput').click()
-record.disabled = true
-if (!canRecord) record.title = 'Recording is unavailable in this browser.'
-el('stopBtn').disabled = true
-download.hidden = true
-download.classList.remove('disabled')
-download.removeAttribute('aria-disabled')
-showActive(false)
-
-markerControls()
+recenter()

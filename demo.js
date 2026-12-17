@@ -1,4 +1,4 @@
-// Fixed overhead camera, 6 clockwise RPM. The orange dot is fixed to the disk.
+// Fixed overhead camera, 6 clockwise RPM. The ball is free to move independently of the disk.
 const art = new Map()
 function makeArt(ticks) {
   if (art.has(ticks)) return art.get(ticks)
@@ -93,9 +93,6 @@ function makeArt(ticks) {
     d.fillRect(173, -.7, 6, 1.4)
     d.restore()
   }
-  d.fillStyle = '#ff8b22'
-  d.beginPath(); d.arc(157, 0, 9, 0, tau); d.fill()
-
   const result = {backdrop, disk}
   art.set(ticks, result)
   return result
@@ -112,23 +109,95 @@ function paint(ctx, angle, ticks) {
   ctx.restore()
 }
 
-// Draw the opening preview without the calibration ticks.
-export function drawPreview(canvas, angle = 0) {
-  paint(canvas.getContext('2d'), angle, false)
+const flight = 4
+export function demoClock(seconds) {
+  const cycle = flight + 1
+  const start = Math.floor(seconds / cycle) * flight
+  return {time: start + Math.min(seconds % cycle, flight), start}
+}
+const omega = 2 * Math.PI / 10
+const launch = t => ({x: 384 + 49 * t, y: 256})
+
+// Express a laboratory position in the axes at the instant of observation.
+function relativePosition(point, pivot, phase) {
+  const x = point.x - pivot.x, y = point.y - pivot.y
+  const c = Math.cos(phase), s = Math.sin(phase)
+  return {x: pivot.x + c*x + s*y, y: pivot.y - s*x + c*y}
 }
 
-export function createDemo() {
-  const canvas = document.createElement('canvas')
-  canvas.width = 768
-  canvas.height = 512
+function drawTrail(ctx, points) {
+  const ball = points[points.length - 1]
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(points[0].x, points[0].y)
+  for (const point of points) ctx.lineTo(point.x, point.y)
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#092f34b3'
+  ctx.lineWidth = 8
+  ctx.stroke()
+  ctx.strokeStyle = '#ffdd78'
+  ctx.lineWidth = 4.5
+  ctx.stroke()
+  const fill = ctx.createRadialGradient(ball.x-5, ball.y-6, 1, ball.x, ball.y, 14)
+  fill.addColorStop(0, '#fff6cd')
+  fill.addColorStop(.37, '#ffaf37')
+  fill.addColorStop(.78, '#fa711b')
+  fill.addColorStop(1, '#b83c07')
+  ctx.beginPath()
+  ctx.arc(ball.x, ball.y, 13, 0, 2*Math.PI)
+  ctx.fillStyle = fill
+  ctx.shadowColor = '#001d20'
+  ctx.shadowBlur = 6
+  ctx.shadowOffsetY = 3
+  ctx.fill()
+  ctx.restore()
+}
+
+// A tick-free snapshot of the same launch in the two frames.
+export function drawPreview(canvas, rotating) {
   const ctx = canvas.getContext('2d')
-  const start = performance.now()
-  let handle
-  function draw(now) {
-    paint(ctx, (now - start) * 2 * Math.PI / 10000, true)
-    handle = requestAnimationFrame(draw)
+  const t = 3.6
+  paint(ctx, rotating ? 0 : omega*t, false)
+  const pivot = {x:384, y:256}
+  drawTrail(ctx, Array.from({length: 121}, (_, i) => {
+    const time = t*i/120
+    return relativePosition(launch(time), pivot, rotating ? omega*time : 0)
+  }))
+}
+
+export function createDemo(canvas) {
+  const lab = canvas.getContext('2d')
+  const frame = document.createElement('canvas')
+  frame.width = canvas.width
+  frame.height = canvas.height
+  const ctx = frame.getContext('2d')
+  let lastStart, phases = []
+  return (time, start, center, phaseAtTime) => {
+    const elapsed = time - start
+    const phase = phaseAtTime(time)
+    if (start !== lastStart) {
+      phases = []
+      lastStart = start
+    }
+    const origin = {x:center.x * canvas.width, y:center.y * canvas.height}
+    const ball = launch(elapsed)
+    // Sample each phase once so speed changes cannot rewrite earlier motion.
+    while (phases.length / 60 < elapsed) {
+      phases.push(phaseAtTime(start + phases.length / 60))
+    }
+    const trail = phases.map((angle, i) => relativePosition(launch(i / 60), origin, angle))
+    trail.push(relativePosition(ball, origin, phase))
+    paint(lab, time * omega, true)
+    ctx.drawImage(canvas, 0, 0)
+    drawTrail(lab, [launch(0), ball])
+    // Undo just the current view transform before the shared WebGL pass.
+    // The recorded canvas consequently includes the rotating trail and crop.
+    ctx.save()
+    ctx.translate(origin.x, origin.y)
+    ctx.rotate(phase)
+    ctx.translate(-origin.x, -origin.y)
+    drawTrail(ctx, trail)
+    ctx.restore()
+    return frame
   }
-  draw(start)
-  const stream = canvas.captureStream(30)
-  return {stream, stop() { cancelAnimationFrame(handle); stream.getTracks().forEach(track => track.stop()) }}
 }

@@ -2,7 +2,7 @@
 
 ## Live classroom viewer
 
-Open **[index.html](index.html)** in a desktop browser and select **Try a demo**. At 6 clockwise RPM, the orange dot travels around the laboratory view and stays in place in the rotating view. Change the speed to zero to compare. The checked-in viewer runs directly from disk and processes camera frames and recordings on the device.
+Open **[index.html](index.html)** in a desktop browser and select **Try a demo**. The orange ball moves from the center at constant velocity without horizontal forces. Its gold trail is straight in the laboratory and curves in the rotating frame. Both clocks pause for a second after each four-second launch. The disk spins clockwise at 6 rev/min. The speed input controls the observing frame. Try zero for two straight trails or −6 for the opposite curvature on the next launch. The checked-in viewer runs directly from disk and processes camera frames and recordings on the device.
 
 1. Choose **Try a demo** to see the rotating disk with calibration ticks. **Exit demo** returns to the unmarked preview and restores your previous speed. The camera only starts when you choose **Use camera**. Mount it directly above the platform, or choose **Choose video** to open a local clip.
 2. Enter the platform's speed as seen by the camera in **rev/min**. Positive values are clockwise, negative values counterclockwise, and zero stops correction. With the speed field focused, use Up or Down to change it by 0.1, or Shift with either key to change it by 1.
@@ -11,6 +11,10 @@ Open **[index.html](index.html)** in a desktop browser and select **Try a demo**
 5. Use the fullscreen icon beside **Laboratory frame** to present both views without guides. Use the red record icon below **Rotating frame** to start recording. Press the stop square, then **Export video**. The browser chooses a supported silent WebM or MP4 format. The recording includes the mask with black outside the circle and excludes editing guides. Save it before recording another take or closing the page.
 
 The viewer needs WebGL. Camera permission, supported input codecs, fullscreen and recording depend on the browser. If camera access is restricted for local files, serve the same static folder over HTTPS or localhost. The built-in demo works without camera permission. For slow-motion movies, use the RPM observed in *playback time*.
+
+### Coriolis demonstration
+
+The ball models an ideal frictionless particle. Each trail sample rotates the displacement from the pivot by the negative of the viewing angle **at that sample's time**. Rotating a complete straight trail by a single angle would leave it straight. With the default pivot and speed, after t seconds on the first launch the displacement is (49t, 0) in the lab and (49t cos(πt/5), −49t sin(πt/5)) in the rotating frame, in pixels with y increasing downward. The apparent acceleration in the uniformly rotating frame includes both Coriolis and centrifugal terms.
 
 ### Implementation and checks
 

@@ -1,4 +1,4 @@
-import {createDemo} from './demo.js'
+import {demoClock} from './demo.js'
 
 // Each session owns its source, frame callback and release function. A stale
 // camera permission response can never replace a newer source.
@@ -7,8 +7,11 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
   let release = () => {}
   let frameId = null
   const hasVideoCallback = typeof video.requestVideoFrameCallback === 'function'
+  let demoId = null
   function stop() {
     generation++
+    if (demoId !== null) cancelAnimationFrame(demoId)
+    demoId = null
     if (frameId !== null) {
       if (hasVideoCallback) video.cancelVideoFrameCallback(frameId)
       else cancelAnimationFrame(frameId)
@@ -31,25 +34,33 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
       if (id === generation) { stop(); onError(message) }
     }
     try {
+      if (kind === 'demo') {
+        onReady(kind)
+        const start = performance.now()
+        // Freeze both clocks for one second at the end of each four-second run.
+        function animate(now) {
+          if (id !== generation) return
+          const clock = demoClock(Math.max(0, now - start) / 1000)
+          try {
+            onFrame(clock.time, clock.start)
+            demoId = requestAnimationFrame(animate)
+          } catch (error) { fail(error.message) }
+        }
+        animate(start)
+        return
+      }
       if (kind === 'file') {
         const url = URL.createObjectURL(file)
         release = () => URL.revokeObjectURL(url)
         video.src = url
       } else {
-        let stream
-        if (kind === 'demo') {
-          const demo = createDemo()
-          stream = demo.stream
-          release = demo.stop
-        } else {
-          if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is unavailable here. Open the viewer directly on this device or over HTTPS.')
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}
-          })
-          if (id !== generation) { stream.getTracks().forEach(track => track.stop()); return }
-          release = () => stream.getTracks().forEach(track => track.stop())
-          stream.getVideoTracks()[0].onended = () => fail('Camera disconnected.')
-        }
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is unavailable here. Open the viewer directly on this device or over HTTPS.')
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}
+        })
+        if (id !== generation) { stream.getTracks().forEach(track => track.stop()); return }
+        release = () => stream.getTracks().forEach(track => track.stop())
+        stream.getVideoTracks()[0].onended = () => fail('Camera disconnected.')
         video.srcObject = stream
       }
       video.onerror = () => fail('This video could not be decoded. Try an MP4 or WebM file.')

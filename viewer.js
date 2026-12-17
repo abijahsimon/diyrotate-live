@@ -49,7 +49,8 @@
     for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
     const uniforms = Object.fromEntries(["size", "center", "rotation", "crop"].map((key) => [key, gl.getUniformLocation(program, key)]));
     return function render2(video, center2, phase, crop2 = null) {
-      const { videoWidth: width, videoHeight: height } = video;
+      const width = video.videoWidth ?? video.width;
+      const height = video.videoHeight ?? video.height;
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -241,10 +242,6 @@
       d.fillRect(173, -0.7, 6, 1.4);
       d.restore();
     }
-    d.fillStyle = "#ff8b22";
-    d.beginPath();
-    d.arc(157, 0, 9, 0, tau);
-    d.fill();
     const result = { backdrop, disk };
     art.set(ticks, result);
     return result;
@@ -259,26 +256,88 @@
     ctx.drawImage(disk, -200, -200);
     ctx.restore();
   }
-  function drawPreview(canvas, angle = 0) {
-    paint(canvas.getContext("2d"), angle, false);
+  var flight = 4;
+  function demoClock(seconds) {
+    const cycle = flight + 1;
+    const start = Math.floor(seconds / cycle) * flight;
+    return { time: start + Math.min(seconds % cycle, flight), start };
   }
-  function createDemo() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 768;
-    canvas.height = 512;
+  var omega = 2 * Math.PI / 10;
+  var launch = (t) => ({ x: 384 + 49 * t, y: 256 });
+  function relativePosition(point, pivot, phase) {
+    const x = point.x - pivot.x, y = point.y - pivot.y;
+    const c = Math.cos(phase), s = Math.sin(phase);
+    return { x: pivot.x + c * x + s * y, y: pivot.y - s * x + c * y };
+  }
+  function drawTrail(ctx, points) {
+    const ball = points[points.length - 1];
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (const point of points) ctx.lineTo(point.x, point.y);
+    ctx.lineCap = ctx.lineJoin = "round";
+    ctx.strokeStyle = "#092f34b3";
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.strokeStyle = "#ffdd78";
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    const fill = ctx.createRadialGradient(ball.x - 5, ball.y - 6, 1, ball.x, ball.y, 14);
+    fill.addColorStop(0, "#fff6cd");
+    fill.addColorStop(0.37, "#ffaf37");
+    fill.addColorStop(0.78, "#fa711b");
+    fill.addColorStop(1, "#b83c07");
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, 13, 0, 2 * Math.PI);
+    ctx.fillStyle = fill;
+    ctx.shadowColor = "#001d20";
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawPreview(canvas, rotating) {
     const ctx = canvas.getContext("2d");
-    const start = performance.now();
-    let handle;
-    function draw(now) {
-      paint(ctx, (now - start) * 2 * Math.PI / 1e4, true);
-      handle = requestAnimationFrame(draw);
-    }
-    draw(start);
-    const stream = canvas.captureStream(30);
-    return { stream, stop() {
-      cancelAnimationFrame(handle);
-      stream.getTracks().forEach((track) => track.stop());
-    } };
+    const t = 3.6;
+    paint(ctx, rotating ? 0 : omega * t, false);
+    const pivot = { x: 384, y: 256 };
+    drawTrail(ctx, Array.from({ length: 121 }, (_, i) => {
+      const time = t * i / 120;
+      return relativePosition(launch(time), pivot, rotating ? omega * time : 0);
+    }));
+  }
+  function createDemo(canvas) {
+    const lab2 = canvas.getContext("2d");
+    const frame = document.createElement("canvas");
+    frame.width = canvas.width;
+    frame.height = canvas.height;
+    const ctx = frame.getContext("2d");
+    let lastStart, phases = [];
+    return (time, start, center2, phaseAtTime) => {
+      const elapsed = time - start;
+      const phase = phaseAtTime(time);
+      if (start !== lastStart) {
+        phases = [];
+        lastStart = start;
+      }
+      const origin = { x: center2.x * canvas.width, y: center2.y * canvas.height };
+      const ball = launch(elapsed);
+      while (phases.length / 60 < elapsed) {
+        phases.push(phaseAtTime(start + phases.length / 60));
+      }
+      const trail = phases.map((angle, i) => relativePosition(launch(i / 60), origin, angle));
+      trail.push(relativePosition(ball, origin, phase));
+      paint(lab2, time * omega, true);
+      ctx.drawImage(canvas, 0, 0);
+      drawTrail(lab2, [launch(0), ball]);
+      ctx.save();
+      ctx.translate(origin.x, origin.y);
+      ctx.rotate(phase);
+      ctx.translate(-origin.x, -origin.y);
+      drawTrail(ctx, trail);
+      ctx.restore();
+      return frame;
+    };
   }
 
   // source.js
@@ -288,8 +347,11 @@
     };
     let frameId = null;
     const hasVideoCallback = typeof video.requestVideoFrameCallback === "function";
+    let demoId = null;
     function stop() {
       generation++;
+      if (demoId !== null) cancelAnimationFrame(demoId);
+      demoId = null;
       if (frameId !== null) {
         if (hasVideoCallback) video.cancelVideoFrameCallback(frameId);
         else cancelAnimationFrame(frameId);
@@ -329,29 +391,38 @@
             fail(error.message);
           }
         };
+        if (kind2 === "demo") {
+          let animate = function(now) {
+            if (id !== generation) return;
+            const clock = demoClock(Math.max(0, now - start2) / 1e3);
+            try {
+              onFrame(clock.time, clock.start);
+              demoId = requestAnimationFrame(animate);
+            } catch (error) {
+              fail(error.message);
+            }
+          };
+          onReady(kind2);
+          const start2 = performance.now();
+          animate(start2);
+          return;
+        }
         if (kind2 === "file") {
           const url = URL.createObjectURL(file);
           release = () => URL.revokeObjectURL(url);
           video.src = url;
         } else {
-          let stream;
-          if (kind2 === "demo") {
-            const demo = createDemo();
-            stream = demo.stream;
-            release = demo.stop;
-          } else {
-            if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access is unavailable here. Open the viewer directly on this device or over HTTPS.");
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: false,
-              video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            });
-            if (id !== generation) {
-              stream.getTracks().forEach((track) => track.stop());
-              return;
-            }
-            release = () => stream.getTracks().forEach((track) => track.stop());
-            stream.getVideoTracks()[0].onended = () => fail("Camera disconnected.");
+          if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access is unavailable here. Open the viewer directly on this device or over HTTPS.");
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          });
+          if (id !== generation) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
           }
+          release = () => stream.getTracks().forEach((track) => track.stop());
+          stream.getVideoTracks()[0].onended = () => fail("Camera disconnected.");
           video.srcObject = stream;
         }
         video.onerror = () => fail("This video could not be decoded. Try an MP4 or WebM file.");
@@ -410,8 +481,12 @@
   var download = el("exportLink");
   var canRecord = typeof MediaRecorder !== "undefined" && !!output.captureStream;
   var previews = document.querySelectorAll(".preview");
-  drawPreview(previews[0], -Math.PI / 6);
-  drawPreview(previews[1]);
+  function showPreview() {
+    drawPreview(previews[0], false);
+    drawPreview(previews[1], true);
+  }
+  showPreview();
+  var demo;
   var kind = null;
   var demoSpeed = null;
   var render;
@@ -431,8 +506,8 @@
     element.style.top = point.y * 100 + "%";
   }
   function updateCrop() {
-    const width = kind ? lab.videoWidth : 768;
-    const height = kind ? lab.videoHeight : 512;
+    const width = kind && !demo ? lab.videoWidth : 768;
+    const height = kind && !demo ? lab.videoHeight : 512;
     if (!width || !height) return;
     const enabled = cropEnabled.checked;
     guide.hidden = size.disabled = !enabled;
@@ -536,7 +611,7 @@
     changeRate();
   };
   function updateRatio() {
-    views.style.setProperty("--ratio", lab.videoWidth && kind ? lab.videoWidth / lab.videoHeight : 1.5);
+    views.style.setProperty("--ratio", lab.videoWidth && kind && !demo ? lab.videoWidth / lab.videoHeight : 1.5);
     updateCrop();
   }
   lab.onresize = updateRatio;
@@ -564,6 +639,7 @@
       pending = null;
       kind = type;
       if (kind === "demo") {
+        demo = createDemo(previews[0]);
         demoSpeed = rpm.value;
         rpm.value = "6";
       }
@@ -574,15 +650,20 @@
       recenter();
       updateRatio();
       updateSourceControls();
-      say("");
+      say(kind === "demo" ? "Coriolis effect \xB7 Compare the gold trails at 6 and 0 rev/min." : "");
     },
-    onFrame(time) {
+    onFrame(time, launchTime) {
       if (lastTime === void 0) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time);
       lastTime = time;
-      render(lab, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null);
+      const frame = demo ? demo(time, launchTime, center, science.phaseAtTime) : lab;
+      render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null);
     },
     onStop() {
       stopRecording?.();
+      if (demo) {
+        demo = null;
+        showPreview();
+      }
       if (demoSpeed !== null) rpm.value = demoSpeed;
       demoSpeed = null;
       pending = kind = science = null;

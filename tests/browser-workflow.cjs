@@ -32,7 +32,7 @@ async function run() {
         const x = Math.round(384 + 176 * Math.cos(a))
         const y = Math.round(256 + 176 * Math.sin(a))
         const offset = (y * canvas.width + x) * 4
-        if (pixels[offset] > 160 && pixels[offset+1] > 180) count++
+        if (pixels[offset] > 160 && pixels[offset+1] > 180 && pixels[offset+2] > 150) count++
       }
       return count
     }))
@@ -45,7 +45,37 @@ async function run() {
     await click('demoBtn')
     await page.waitForFunction(() => correctedCanvas.width === 768)
     assert.equal(await speed.inputValue(), '6')
-    await page.waitForTimeout(650)
+    await page.waitForTimeout(3400)
+    await click('recordBtn')
+    await page.waitForTimeout(700)
+    await click('recordBtn')
+    await page.locator('#exportLink').waitFor()
+    // At 6 rev/min, the first three seconds are at -36°, -72° and -108°.
+    // Check the lab canvas and the decoded export, including the WebGL pass.
+    const traces = await page.evaluate(async () => {
+      const video = document.createElement('video')
+      video.src = exportLink.href
+      video.muted = true
+      await video.play()
+      video.pause()
+      const canvas = document.createElement('canvas')
+      canvas.width = 768
+      canvas.height = 512
+      const ctx = canvas.getContext('2d')
+      const samples = (image, rotating) => {
+        ctx.drawImage(image, 0, 0)
+        return [1,2,3].map(t => {
+          const angle = rotating ? -t * Math.PI / 5 : 0
+          const x = Math.floor(384 + 49*t*Math.cos(angle))
+          const y = Math.floor(256 + 49*t*Math.sin(angle))
+          const [r,g,b] = ctx.getImageData(x,y,1,1).data
+          return r > 175 && g > 140 && r > b + 55
+        })
+      }
+      return [samples(document.querySelector('#labStage .preview'), false),
+        samples(video, true), samples(video, false)]
+    })
+    assert.deepEqual(traces, [[true,true,true], [true,true,true], [false,false,false]])
     await shot('demo')
     await page.locator('#labStage').click({position: {x: 122, y: 96}})
     const initial = await page.locator('#pivot').boundingBox()

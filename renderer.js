@@ -49,7 +49,8 @@ export function createRenderer(canvas) {
   for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR)
   const uniforms = Object.fromEntries(['size','center','rotation','crop'].map(key => [key, gl.getUniformLocation(program,key)]))
   return function render(video, center, phase, crop = null) {
-    const {videoWidth: width, videoHeight: height} = video
+    const width = video.videoWidth ?? video.width
+    const height = video.videoHeight ?? video.height
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width
       canvas.height = height

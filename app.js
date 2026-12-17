@@ -2,7 +2,7 @@ import { createRenderer } from './renderer.js'
 import { createScience } from './science.js'
 import { createSource } from './source.js'
 import { recordCanvas } from './recording.js'
-import { drawPreview } from './demo.js'
+import { createDemo, drawPreview } from './demo.js'
 
 const el = id => document.getElementById(id)
 const views = document.querySelector('.views')
@@ -17,8 +17,12 @@ const record = el('recordBtn')
 const download = el('exportLink')
 const canRecord = typeof MediaRecorder !== 'undefined' && !!output.captureStream
 const previews = document.querySelectorAll('.preview')
-drawPreview(previews[0], -Math.PI / 6)
-drawPreview(previews[1])
+function showPreview() {
+  drawPreview(previews[0], false)
+  drawPreview(previews[1], true)
+}
+showPreview()
+let demo
 
 let kind = null
 let demoSpeed = null
@@ -37,8 +41,8 @@ function locate(element, point) {
   element.style.top = point.y * 100 + '%'
 }
 function updateCrop() {
-  const width = kind ? lab.videoWidth : 768
-  const height = kind ? lab.videoHeight : 512
+  const width = kind && !demo ? lab.videoWidth : 768
+  const height = kind && !demo ? lab.videoHeight : 512
   if (!width || !height) return
   const enabled = cropEnabled.checked
   guide.hidden = size.disabled = !enabled
@@ -146,7 +150,7 @@ rpm.onkeydown = event => {
 }
 
 function updateRatio() {
-  views.style.setProperty('--ratio', lab.videoWidth && kind ? lab.videoWidth/lab.videoHeight : 1.5)
+  views.style.setProperty('--ratio', lab.videoWidth && kind && !demo ? lab.videoWidth/lab.videoHeight : 1.5)
   updateCrop()
 }
 lab.onresize = updateRatio
@@ -174,6 +178,7 @@ const source = createSource(lab, {
     pending = null
     kind = type
     if (kind === 'demo') {
+      demo = createDemo(previews[0])
       demoSpeed = rpm.value
       rpm.value = '6'
     }
@@ -184,15 +189,20 @@ const source = createSource(lab, {
     recenter()
     updateRatio()
     updateSourceControls()
-    say('')
+    say(kind === 'demo' ? 'Coriolis effect · Compare the gold trails at 6 and 0 rev/min.' : '')
   },
-  onFrame(time) {
+  onFrame(time, launchTime) {
     if (lastTime === undefined) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time)
     lastTime = time
-    render(lab, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null)
+    const frame = demo ? demo(time, launchTime, center, science.phaseAtTime) : lab
+    render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null)
   },
   onStop() {
     stopRecording?.()
+    if (demo) {
+      demo = null
+      showPreview()
+    }
     if (demoSpeed !== null) rpm.value = demoSpeed
     demoSpeed = null
     pending = kind = science = null

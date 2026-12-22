@@ -8,7 +8,19 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
   let frameId = null
   const hasVideoCallback = typeof video.requestVideoFrameCallback === 'function'
   let demoId = null
+  let pausedAt = null, held = 0
+  function togglePause() {
+    const now = performance.now()
+    if (pausedAt === null) pausedAt = now
+    else {
+      held += now - pausedAt
+      pausedAt = null
+    }
+    return pausedAt !== null
+  }
   function stop() {
+    pausedAt = null
+    held = 0
     generation++
     if (demoId !== null) cancelAnimationFrame(demoId)
     demoId = null
@@ -40,7 +52,7 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
         // Freeze both clocks for one second at the end of each four-second run.
         function animate(now) {
           if (id !== generation) return
-          const clock = demoClock(Math.max(0, now - start) / 1000)
+          const clock = demoClock(Math.max(0, (pausedAt ?? now) - start - held) / 1000)
           try {
             onFrame(clock.time, clock.start)
             demoId = requestAnimationFrame(animate)
@@ -73,7 +85,7 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
         if (id !== generation) return
         const time = metadata?.mediaTime ?? video.currentTime
         try {
-          if (!video.seeking && video.readyState >= 2 && time !== previousTime && !(kind === 'file' && video.paused)) {
+          if (!video.paused && !video.seeking && video.readyState >= 2 && time !== previousTime) {
             onFrame(time)
             previousTime = time
           }
@@ -85,5 +97,5 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
       fail(error.name === 'NotAllowedError' ? 'Camera permission was denied. Allow camera access, open a video, or try the demo.' : error.message)
     }
   }
-  return {start, stop}
+  return {start, stop, togglePause}
 }

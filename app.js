@@ -19,6 +19,28 @@ const canRecord = typeof MediaRecorder !== 'undefined' && !!output.captureStream
 const playback = el('playback')
 const play = el('playBtn')
 const seek = el('seek')
+const zoom = el('zoom')
+const pause = el('pauseBtn')
+const change = el('changeBtn')
+let anchor = {x:.5, y:.5}
+let pivot = {...anchor}
+let filename = ''
+function updateZoom() {
+  const z = zoom.valueAsNumber
+  // Keep the selected axle in view even if it was moved while zoomed in.
+  for (const axis of ['x','y']) {
+    if (z > 1) {
+      const projected = anchor[axis] + (center[axis]-anchor[axis])*z
+      if (projected < 0 || projected > 1) anchor[axis] = center[axis]
+    }
+  }
+  lab.style.transformOrigin = anchor.x * 100 + '% ' + anchor.y * 100 + '%'
+  lab.style.transform = 'scale(' + z + ')'
+  el('zoomValue').textContent = z + '×'
+  zoom.setAttribute('aria-valuetext', z + ' times')
+  setCenter(center)
+}
+zoom.oninput = updateZoom
 let demo
 
 let kind = null
@@ -43,33 +65,35 @@ function updateCrop() {
   if (!width || !height) return
   const enabled = cropEnabled.checked
   guide.hidden = size.disabled = !enabled
-  const percent = (size.valueAsNumber - size.min) / (size.max - size.min) * 100
-  size.style.setProperty('--fill', percent + '%')
+  size.setAttribute('aria-valuetext', size.value + '% of shorter side')
   crop.radius = size.valueAsNumber / 200
   const radius = crop.radius * Math.min(width, height)
-  const target = followsPivot ? center : crop
-  crop.x = clamp(target.x, radius / width, 1 - radius / width)
-  crop.y = clamp(target.y, radius / height, 1 - radius / height)
+  const target = followsPivot ? pivot : crop
+  crop.x = clamp(target.x, 0, 1)
+  crop.y = clamp(target.y, 0, 1)
   locate(guide, crop)
   guide.style.width = 2 * radius / width * 100 + '%'
-  // Both display layers use the same circle. The shader independently
-  // masks the recorded pixels, excluding the handles and pivot guides.
+  // The on-screen mask matches the recorded mask, without encoding the guides.
   const clip = enabled ? 'circle(' + (radius / Math.hypot(width,height) * Math.SQRT2 * 100) +
     '% at ' + crop.x * 100 + '% ' + crop.y * 100 + '%)' : ''
   output.style.clipPath = clip
   el('correctedPivot').hidden = enabled &&
-    Math.hypot((center.x-crop.x)*width, (center.y-crop.y)*height) > radius
-  redrawFile()
+    Math.hypot((pivot.x-crop.x)*width, (pivot.y-crop.y)*height) > radius
+  redrawPaused()
 }
 function setCenter(point) {
   center = point
-  locate(el('pivot'), point)
-  locate(el('correctedPivot'), point)
+  const z = zoom.valueAsNumber
+  if (z === 1) anchor = {...center}
+  pivot = {x:anchor.x + (point.x-anchor.x)*z, y:anchor.y + (point.y-anchor.y)*z}
+  locate(el('pivot'), pivot)
+  locate(el('correctedPivot'), pivot)
   updateCrop()
 }
 function recenter() {
   followsPivot = true
-  setCenter({x: .5, y: .5})
+  center = anchor = {x:.5, y:.5}
+  updateZoom()
 }
 el('recenterBtn').onclick = recenter
 cropEnabled.onchange = size.oninput = updateCrop
@@ -93,7 +117,7 @@ function dragOn(element, begin) {
   element.onlostpointercapture = () => { element.onpointermove = null }
 }
 dragOn(stage, event => {
-  const move = next => setCenter(imagePoint(next, stage))
+  const move = next => setCenter(imagePoint(next, demo ? stage : lab))
   move(event)
   return move
 })
@@ -127,7 +151,14 @@ function arrowMove(event, point, change) {
     y: clamp(point.y + delta[1] * step / (lab.videoHeight || 512), 0, 1)
   })
 }
-stage.onkeydown = event => arrowMove(event, center, setCenter)
+stage.onkeydown = event => arrowMove(event, center, point => {
+  const z = zoom.valueAsNumber
+  for (const axis of ['x','y']) {
+    const lower = anchor[axis] * (1 - 1/z)
+    point[axis] = clamp(point[axis], lower, lower + 1/z)
+  }
+  setCenter(point)
+})
 guide.onkeydown = event => arrowMove(event, crop, point => {
   followsPivot = false
   Object.assign(crop, point)
@@ -136,17 +167,21 @@ guide.onkeydown = event => arrowMove(event, crop, point => {
 function changeRate() {
   if (!rpm.validity.valid) return
   science?.setRate(rpm.valueAsNumber, kind === 'file' ? 0 : lastTime ?? 0)
-  redrawFile()
+  redrawPaused()
 }
 rpm.oninput = changeRate
 rpm.onchange = () => rpm.reportValidity()
+function stepRate(step) {
+  rpm.value = Number(((rpm.valueAsNumber || 0) + step).toFixed(8))
+  changeRate()
+}
+el('rpmMinus').onclick = () => stepRate(-.1)
+el('rpmPlus').onclick = () => stepRate(.1)
 rpm.onkeydown = event => {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
   event.preventDefault()
   const step = event.shiftKey ? 1 : .1
-  const value = rpm.valueAsNumber || 0
-  rpm.value = Number((value + (event.key === 'ArrowUp' ? step : -step)).toFixed(8))
-  changeRate()
+  stepRate(event.key === 'ArrowUp' ? step : -step)
 }
 
 function updateRatio() {
@@ -159,16 +194,37 @@ function updateSourceControls(pending) {
   stage.tabIndex = kind ? 0 : -1
   cropEnabled.disabled = el('recenterBtn').disabled = !kind
   if (!playback.hidden) syncPlayback()
-  const current = pending || kind
-  const camera = current === 'camera'
-  const file = current === 'file'
-  el('cameraBtn').textContent = camera ? pending ? 'Cancel' : 'Stop camera' : 'Use camera'
-  el('fileLabel').textContent = file ? pending ? 'Cancel' : 'Stop video' : 'Choose video'
-  el('uploadIcon').toggleAttribute('hidden', file)
-  el('demoBtn').textContent = current === 'demo' ? 'Exit demo' : 'Try a demo'
+  change.hidden = el('sourceName').hidden = !kind && !pending
+  change.textContent = pending ? 'Cancel' : demo ? 'Exit demo' : kind === 'camera' ? 'Stop camera' : 'Change source'
+  el('sourceName').textContent = pending ? 'Opening…' : demo ? 'Coriolis demo' : kind === 'file' ? filename : 'Live camera'
+  document.body.dataset.source = kind || ''
+  pause.hidden = kind === 'file'
+  pause.disabled = !kind
+  pauseLabel(false)
+  zoom.disabled = !kind || !!demo
+  for (const id of ['cameraBtn','fileBtn','demoBtn']) el(id).disabled = !!pending
   document.body.classList.toggle('playing', !!kind)
   document.body.classList.toggle('demo', kind === 'demo')
   record.disabled = !kind || !canRecord || !!stopRecording
+}
+change.onclick = () => {
+  source.stop()
+  el('cameraBtn').focus()
+}
+function pauseLabel(paused) {
+  pause.title = paused ? 'Resume' : 'Pause'
+  pause.setAttribute('aria-label', pause.title)
+  pause.setAttribute('aria-pressed', String(paused))
+}
+pause.onclick = async () => {
+  if (demo) return pauseLabel(source.togglePause())
+  if (kind !== 'camera') return
+  if (!lab.paused) lab.pause()
+  else {
+    try { await lab.play() }
+    catch { if (kind === 'camera') say('Unable to resume the camera.') }
+  }
+  if (kind === 'camera') pauseLabel(lab.paused)
 }
 function clock(seconds) {
   const tenths = Math.floor(seconds * 10)
@@ -186,9 +242,12 @@ function syncPlayback() {
   seek.setAttribute('aria-valuetext', label)
   play.textContent = lab.ended ? 'Replay' : lab.paused ? 'Play' : 'Pause'
 }
-function redrawFile() {
-  if (kind !== 'file' || lab.readyState < 2 || lab.seeking) return
-  render(lab, center, science.phaseAtTime(lab.currentTime), cropEnabled.checked ? crop : null)
+function redrawPaused() {
+  if (!kind || demo || !lab.paused || lab.readyState < 2 || lab.seeking) return
+  renderFrame(lab, kind === 'file' ? lab.currentTime : lastTime ?? 0)
+}
+function renderFrame(frame, time) {
+  render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null, pivot, zoom.valueAsNumber)
 }
 play.onclick = () => {
   if (lab.paused) lab.play().catch(() => { if (kind === 'file') say('Unable to play this video.') })
@@ -202,7 +261,7 @@ seek.oninput = () => {
 lab.ontimeupdate = lab.ondurationchange = lab.onplay = syncPlayback
 lab.onseeked = lab.onpause = () => {
   syncPlayback()
-  redrawFile()
+  redrawPaused()
 }
 lab.addEventListener('ended', () => {
   if (kind === 'file') {
@@ -233,13 +292,13 @@ const source = createSource(lab, {
     recenter()
     updateRatio()
     updateSourceControls()
-    say(kind === 'demo' ? 'Coriolis effect · Compare the gold trails at 6 and 0 rev/min.' : '')
+    say(demo ? 'The disk turns clockwise at 6 rpm. The speed control changes your viewing frame.' : '')
   },
   onFrame(time, launchTime) {
     if (kind !== 'file' && lastTime === undefined) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time)
     lastTime = time
     const frame = demo ? demo(time, launchTime, center, science.phaseAtTime) : lab
-    render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null)
+    renderFrame(frame, time)
   },
   onStop() {
     stopRecording?.()
@@ -247,6 +306,7 @@ const source = createSource(lab, {
     if (demoSpeed !== null) rpm.value = demoSpeed
     demoSpeed = null
     pending = kind = science = null
+    zoom.value = 1
     cropEnabled.checked = false
     size.value = size.defaultValue
     recenter()
@@ -270,13 +330,17 @@ el('fileBtn').onclick = () => choose('file')
 el('demoBtn').onclick = () => choose('demo')
 el('fileInput').onchange = event => {
   const file = event.target.files[0]
-  if (file) source.start('file', file)
+  if (file) {
+    filename = file.name
+    source.start('file', file)
+  }
   event.target.value = ''
 }
 
 function recordLabel(label, recording) {
   record.setAttribute('aria-label', label)
   record.title = label
+  el('recordText').textContent = recording ? 'Stop' : 'Record'
   record.setAttribute('aria-pressed', String(recording))
 }
 function exportVideo(blob) {

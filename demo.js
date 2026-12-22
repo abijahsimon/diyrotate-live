@@ -115,10 +115,10 @@ export function demoClock(seconds) {
   return {time: start + Math.min(seconds % cycle, flight), start}
 }
 const omega = 2 * Math.PI / 10
-const launch = t => ({x: 384 + 49 * t, y: 256})
+export const launch = t => ({x: 384 + 49 * t, y: 256})
 
 // Express a laboratory position in the axes at the instant of observation.
-function relativePosition(point, pivot, phase) {
+export function relativePosition(point, pivot, phase) {
   const x = point.x - pivot.x, y = point.y - pivot.y
   const c = Math.cos(phase), s = Math.sin(phase)
   return {x: pivot.x + c*x + s*y, y: pivot.y - s*x + c*y}

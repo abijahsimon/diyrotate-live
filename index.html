@@ -5,46 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#102f34">
   <title>DIYrotate — Rotating reference frames</title>
-  <link rel="stylesheet" href="style.css?v=b236ba8d23e7">
-  <script defer src="viewer.js?v=133e1117f56a"></script>
+  <link rel="stylesheet" href="style.css?v=b20d8b5bca4a">
+  <script defer src="viewer.js?v=d1c16bc490d7"></script>
 </head>
 <body>
   <header class="masthead">
-    <h1><span aria-hidden="true">↻</span> DIYrotate</h1>
-    <button id="demoBtn">Try a demo</button>
+    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v7h-7 M21 11a9 9 0 1 0 0 4"/></svg> DIYrotate</h1>
+    <span id="sourceName" hidden></span>
+    <button id="changeBtn" hidden>Change source</button>
     <a class="classroom" href="https://diynamics.science/" target="_blank" rel="noopener">DIYnamics.science ↗</a>
   </header>
   <main>
-    <section class="toolbar" aria-label="Video and rotation settings">
-      <div class="sources">
-        <button class="primary" id="cameraBtn">Use camera</button>
-        <button id="fileBtn"><svg id="uploadIcon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 9l6-6 6 6M12 3v12M3 16v5h18v-5"/></svg><span id="fileLabel">Choose video</span></button>
-        <input id="fileInput" type="file" accept="video/*" hidden>
-      </div>
-      <div class="speed">
-        <div class="speed-input">
-          <label for="rpmInput">Rotation speed</label>
-          <input id="rpmInput" type="number" value="6" step="any" required aria-describedby="units speedHint">
-          <span id="units">rev/min</span>
-        </div>
-        <p id="speedHint">(negative is counterclockwise) · Control with arrow keys</p>
-      </div>
-      <div class="center">
-        <span>Rotation center</span>
-        <button id="recenterBtn" class="primary" title="Return the rotation center to the middle of the image">
-          <span class="target" aria-hidden="true"></span>Recenter
-        </button>
-      </div>
-    </section>
+    <input id="fileInput" type="file" accept="video/*" hidden>
     <section class="views" aria-label="Video views">
       <article>
         <header>
           <h2>Laboratory frame</h2>
-          <button id="fullscreenBtn" class="icon" aria-label="Show both frames fullscreen" title="Show both frames fullscreen">
-            <span class="corners" aria-hidden="true"></span>
-          </button>
+          <span class="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v5M12 17v5M2 12h5M17 12h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Click the platform to set its center</span>
+          <button id="recenterBtn" title="Recenter" aria-label="Recenter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v5M12 17v5M2 12h5M17 12h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg></button>
         </header>
         <div class="surface">
+          <div class="sourceIntro">
+            <span class="cameraGlyph" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12v12H3z M15 10l6-4v12l-6-4z"/></svg></span>
+            <h3>Choose a source</h3>
+            <p>Use a camera above the platform, open a recording, or try the demo.</p>
+            <div class="introButtons">
+              <button id="cameraBtn" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg>Use camera</button>
+              <button id="fileBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5"/></svg>Open video</button>
+              <button id="demoBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M10 8l6 4-6 4z"/></svg>Try demo</button>
+            </div>
+          </div>
+          <label class="zoomControl">Zoom <input id="zoom" aria-label="Zoom both views" type="range" min="1" max="4" step=".05" value="1"><output id="zoomValue" aria-live="off">1×</output></label>
+          <button id="fullscreenBtn" class="icon" aria-label="Show both frames fullscreen" title="Show both frames fullscreen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg>
+          </button>
           <div class="stage" id="labStage" tabindex="0" role="application" aria-label="Rotation center. Click or drag to the axle, or move with arrow keys. Hold Shift for ten pixels." title="Click or drag to the rotation center">
             <video id="labVideo" muted playsinline></video>
             <canvas id="demoCanvas" width="768" height="512" aria-label="Coriolis demonstration"></canvas>
@@ -55,11 +49,23 @@
       <article>
         <header>
           <h2>Rotating frame</h2>
-          <button id="rotatingBtn" class="icon" aria-label="Show rotating frame fullscreen" title="Show rotating frame fullscreen">
-            <span class="corners" aria-hidden="true"></span>
-          </button>
+          <div class="speed">
+            <div class="speed-input">
+              <label for="rpmInput">Rotation speed</label>
+              <button id="rpmMinus" aria-label="Decrease rotation speed">−</button>
+              <input id="rpmInput" type="number" title="Use the arrow keys for 0.1 rpm steps" value="6" step="any" required aria-describedby="units speedHint">
+              <span id="units">rpm</span>
+              <button id="rpmPlus" aria-label="Increase rotation speed">+</button>
+            </div>
+            <p id="speedHint">(negative is counterclockwise)</p>
+          </div>
+          <label class="toggle" title="Circle crop"><input type="checkbox" role="switch" aria-label="Circle crop" id="cropEnabled" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg><span>Circle crop</span></label>
         </header>
         <div class="surface">
+          <button id="rotatingBtn" class="icon" aria-label="Show rotating frame fullscreen" title="Show rotating frame fullscreen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg>
+          </button>
+          <span class="emptyCorrected">The corrected view appears here</span>
           <div class="stage" id="canvasStage">
             <canvas id="correctedCanvas" aria-label="Corrected video"></canvas>
             <span class="cross" id="correctedPivot" aria-hidden="true"></span>
@@ -75,9 +81,9 @@
         <span id="timeLabel"></span>
       </div>
       <footer>
-          <label class="toggle"><input type="checkbox" role="switch" id="cropEnabled" disabled>Circle crop</label>
-          <label class="size">Size <input type="range" id="cropSize" min="10" max="100" value="88" aria-label="Circle size"></label>
-          <button id="recordBtn" class="icon" title="Record rotating view" aria-label="Record rotating view" disabled></button>
+        <label class="size">Size <input type="range" id="cropSize" min="10" max="300" value="88" aria-label="Circle size"></label>
+        <button id="recordBtn" title="Record rotating view" aria-label="Record rotating view" disabled><span id="recordText">Record</span></button>
+        <button id="pauseBtn" disabled><span aria-hidden="true"></span></button>
       </footer>
     </section>
     <div class="feedback">

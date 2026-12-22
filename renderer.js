@@ -22,14 +22,14 @@ export function createRenderer(canvas) {
     precision highp float;
     uniform sampler2D frame;
     uniform vec2 size, center, rotation;
-    uniform vec3 crop;
+    uniform vec3 crop, view; // output pivot x, y and magnification
     varying vec2 uv;
     void main() {
       if (crop.z > 0.0 && length((uv - crop.xy) * size) > crop.z) {
         gl_FragColor = vec4(0., 0., 0., 1.);
         return;
       }
-      vec2 p = (uv - center) * size;
+      vec2 p = (uv - view.xy) * size / view.z;
       vec2 src = center + vec2(rotation.x*p.x - rotation.y*p.y,
                                 rotation.y*p.x + rotation.x*p.y) / size;
       if (any(lessThan(src, vec2(0.0))) || any(greaterThan(src, vec2(1.0))))
@@ -47,8 +47,8 @@ export function createRenderer(canvas) {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
   for (const coord of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, coord, gl.CLAMP_TO_EDGE)
   for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR)
-  const uniforms = Object.fromEntries(['size','center','rotation','crop'].map(key => [key, gl.getUniformLocation(program,key)]))
-  return function render(video, center, phase, crop = null) {
+  const uniforms = Object.fromEntries(['size','center','rotation','crop','view'].map(key => [key, gl.getUniformLocation(program,key)]))
+  return function render(video, center, phase, crop = null, pivot = center, zoom = 1) {
     const width = video.videoWidth ?? video.width
     const height = video.videoHeight ?? video.height
     if (canvas.width !== width || canvas.height !== height) {
@@ -58,6 +58,7 @@ export function createRenderer(canvas) {
     gl.viewport(0, 0, width, height)
     gl.uniform2f(uniforms.size, width, height)
     gl.uniform3f(uniforms.crop, crop?.x ?? 0, crop?.y ?? 0, crop ? crop.radius * Math.min(width, height) : 0)
+    gl.uniform3f(uniforms.view, pivot.x, pivot.y, zoom)
     gl.uniform2f(uniforms.center, center.x, center.y)
     gl.uniform2f(uniforms.rotation, Math.cos(phase), Math.sin(phase))
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video)

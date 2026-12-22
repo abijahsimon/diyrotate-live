@@ -31,12 +31,18 @@ async function run() {
     await speed.fill('-6.5')
     await speed.press('ArrowDown')
     assert.equal(await speed.inputValue(), '-6.6')
+    await click('rpmPlus')
+    assert.equal(await speed.inputValue(), '-6.5')
+    await click('rpmMinus')
     await click('demoBtn')
     await page.waitForFunction(() => correctedCanvas.width === 768)
     assert.equal(await speed.inputValue(), '6')
-    await page.waitForTimeout(3400)
+    await page.waitForFunction(() => {
+      const pixel = demoCanvas.getContext('2d').getImageData(555,256,1,1).data
+      return pixel[0]>200 && pixel[1]>180 && pixel[2]<145
+    })
     await click('recordBtn')
-    await page.waitForTimeout(700)
+    await page.waitForTimeout(450)
     await click('recordBtn')
     await page.locator('#exportLink').waitFor()
     // At 6 rev/min, the first three seconds are at -36°, -72° and -108°.
@@ -65,8 +71,11 @@ async function run() {
         samples(video, true), samples(video, false)]
     })
     assert.deepEqual(traces, [[true,true,true], [true,true,true], [false,false,false]])
+    await click('pauseBtn')
+    assert.equal(await page.locator('#pauseBtn').getAttribute('aria-pressed'),'true')
     await shot('demo')
-    await page.locator('#labStage').click({position: {x: 122, y: 96}})
+    await click('pauseBtn')
+    await page.locator('#labStage').click({position: {x: 310, y: 190}})
     const initial = await page.locator('#pivot').boundingBox()
     await page.locator('#labStage').press('Shift+ArrowRight')
     assert.ok((await page.locator('#pivot').boundingBox()).x > initial.x)
@@ -107,7 +116,7 @@ async function run() {
     const file = path.join(evidence, download.suggestedFilename())
     await download.saveAs(file)
     assert.ok(fs.statSync(file).size > 1000)
-    await click('demoBtn')
+    await click('changeBtn')
     assert.equal(await speed.inputValue(), '-6.6')
     const [picker] = await Promise.all([page.waitForEvent('filechooser'), click('fileBtn')])
     await picker.setFiles(file)
@@ -125,6 +134,29 @@ async function run() {
     await click('playBtn')
     await page.waitForFunction(() => labVideo.paused && !seek.disabled)
     await shot('file')
+    for (const [width,height] of [[390,844],[667,375],[844,390],[320,640]]) {
+      await page.setViewportSize({width,height})
+      await shot('file-'+width)
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth))
+    }
+    await page.setViewportSize({width:1440,height:900})
+    await click('cropEnabled')
+    await page.locator('#cropSize').press('End')
+    assert.ok((await guide.boundingBox()).width > sizes[1][0])
+    await page.locator('#zoom').press('End')
+    await page.waitForFunction(() => {
+      const gl = correctedCanvas.getContext('webgl')
+      const program = gl.getParameter(gl.CURRENT_PROGRAM)
+      return gl.getUniform(program,gl.getUniformLocation(program,'view'))[2] === 4
+    })
+    await page.locator('#labStage').click({position:{x:210,y:130}})
+    const point = await page.evaluate(()=>[pivot.style.left,correctedPivot.style.left])
+    assert.equal(point[0],point[1])
+    assert.ok(Math.abs(parseFloat(point[0])-21000/sizes[0][0])<.1)
+    await shot('zoom')
+    await click('recenterBtn')
+    await page.locator('#zoom').press('Home')
+    await click('cropEnabled')
     const slider = page.locator('#seek')
     const box = await slider.boundingBox()
     for (const fraction of [.7, .2, .7]) {
@@ -152,13 +184,25 @@ async function run() {
     await page.waitForFunction(() => labVideo.ended && playBtn.textContent === 'Replay')
     await click('playBtn')
     await page.waitForFunction(() => !labVideo.paused && labVideo.currentTime < .5)
+    await click('changeBtn')
     await click('cameraBtn')
     await page.waitForFunction(() => labVideo.srcObject?.getVideoTracks()[0]?.label && !recordBtn.disabled)
     assert.ok(await guide.isHidden())
     assert.ok(await page.locator('#demoCanvas').first().isHidden())
+    await click('pauseBtn')
+    assert.ok(await page.evaluate(()=>labVideo.paused))
+    await page.locator('#zoom').press('End')
+    await click('cropEnabled')
     await shot('camera')
+    for (const [width,height] of [[320,640],[390,844],[844,390],[667,375],[768,1024]]) {
+      await page.setViewportSize({width,height})
+      await shot('camera-'+width)
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    }
+    await click('pauseBtn')
+    assert.ok(await page.evaluate(()=>!labVideo.paused))
     await page.evaluate(() => { window.testTrack = labVideo.srcObject.getVideoTracks()[0] })
-    await click('cameraBtn')
+    await click('changeBtn')
     assert.equal(await page.evaluate(() => window.testTrack.readyState), 'ended')
     await click('demoBtn')
     for (const width of [320, 370, 390, 441, 750, 751, 768, 980, 981, 1024, 1161, 1280, 1600]) {
@@ -168,7 +212,7 @@ async function run() {
       const bounds = await guide.boundingBox()
       assert.ok(Math.abs(bounds.width - bounds.height) < 1)
     }
-    await click('demoBtn')
+    await click('changeBtn')
     assert.deepEqual(errors, [])
     console.log('Blank equal views, signed speed, crop, recording, seeking, replay, camera, both fullscreen modes and responsive checks passed.')
   } finally {

@@ -46,3 +46,37 @@ test('an off-center disk on a widescreen sensor stays locked through reversal an
     assert.ok(Math.abs(result.phase-delta)<.02)
   }
 })
+
+import {launch, relativePosition, demoClock} from './demo.js'
+
+test('demo launch is inertial and preserves radius in either rotating frame', () => {
+  const origin = launch(0)
+  for (const rpm of [-6, 0, 6]) {
+    const science = createScience({rateRpm:rpm})
+    for (const t of [0, .37, 1, 2.5, 4]) {
+      assert.deepEqual(launch(t), {x:384 + 49*t, y:256})
+      const r = relativePosition(launch(t), origin, science.phaseAtTime(t))
+      assert.ok(Math.abs(Math.hypot(r.x-384,r.y-256)-49*t)<1e-9)
+      if (!rpm) assert.deepEqual(r,launch(t))
+      if (t===2.5) {
+        assert.ok(Math.abs(r.y - (256-Math.sign(rpm)*122.5))<1e-9)
+      }
+    }
+  }
+  assert.deepEqual(demoClock(4.75), {time:4,start:0})
+  assert.deepEqual(demoClock(5), {time:4,start:4})
+})
+
+test('rotating acceleration equals Coriolis plus centrifugal at constant speed', () => {
+  const h = .0001
+  for (const w of [-Math.PI/5, Math.PI/5]) {
+    const point = t => relativePosition(launch(t),launch(0),w*t)
+    for (const t of [.1,1.25,3.9]) {
+      const a = point(t-h), b = point(t), c = point(t+h)
+      const vx=(c.x-a.x)/(2*h), vy=(c.y-a.y)/(2*h)
+      const ax=(c.x-2*b.x+a.x)/(h*h), ay=(c.y-2*b.y+a.y)/(h*h)
+      assert.ok(Math.abs(ax - (2*w*vy + w*w*(b.x-384))) < .0001)
+      assert.ok(Math.abs(ay - (-2*w*vx + w*w*(b.y-256))) < .0001)
+    }
+  }
+})

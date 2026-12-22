@@ -22,14 +22,14 @@
     precision highp float;
     uniform sampler2D frame;
     uniform vec2 size, center, rotation;
-    uniform vec3 crop;
+    uniform vec3 crop, view; // output pivot x, y and magnification
     varying vec2 uv;
     void main() {
       if (crop.z > 0.0 && length((uv - crop.xy) * size) > crop.z) {
         gl_FragColor = vec4(0., 0., 0., 1.);
         return;
       }
-      vec2 p = (uv - center) * size;
+      vec2 p = (uv - view.xy) * size / view.z;
       vec2 src = center + vec2(rotation.x*p.x - rotation.y*p.y,
                                 rotation.y*p.x + rotation.x*p.y) / size;
       if (any(lessThan(src, vec2(0.0))) || any(greaterThan(src, vec2(1.0))))
@@ -47,8 +47,8 @@
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const coord of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, coord, gl.CLAMP_TO_EDGE);
     for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
-    const uniforms = Object.fromEntries(["size", "center", "rotation", "crop"].map((key) => [key, gl.getUniformLocation(program, key)]));
-    return function render2(video, center2, phase, crop2 = null) {
+    const uniforms = Object.fromEntries(["size", "center", "rotation", "crop", "view"].map((key) => [key, gl.getUniformLocation(program, key)]));
+    return function render2(video, center2, phase, crop2 = null, pivot2 = center2, zoom2 = 1) {
       const width = video.videoWidth ?? video.width;
       const height = video.videoHeight ?? video.height;
       if (canvas.width !== width || canvas.height !== height) {
@@ -58,6 +58,7 @@
       gl.viewport(0, 0, width, height);
       gl.uniform2f(uniforms.size, width, height);
       gl.uniform3f(uniforms.crop, crop2?.x ?? 0, crop2?.y ?? 0, crop2 ? crop2.radius * Math.min(width, height) : 0);
+      gl.uniform3f(uniforms.view, pivot2.x, pivot2.y, zoom2);
       gl.uniform2f(uniforms.center, center2.x, center2.y);
       gl.uniform2f(uniforms.rotation, Math.cos(phase), Math.sin(phase));
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
@@ -263,10 +264,10 @@
   }
   var omega = 2 * Math.PI / 10;
   var launch = (t) => ({ x: 384 + 49 * t, y: 256 });
-  function relativePosition(point, pivot, phase) {
-    const x = point.x - pivot.x, y = point.y - pivot.y;
+  function relativePosition(point, pivot2, phase) {
+    const x = point.x - pivot2.x, y = point.y - pivot2.y;
     const c = Math.cos(phase), s = Math.sin(phase);
-    return { x: pivot.x + c * x + s * y, y: pivot.y - s * x + c * y };
+    return { x: pivot2.x + c * x + s * y, y: pivot2.y - s * x + c * y };
   }
   function drawTrail(ctx, points) {
     const ball = points[points.length - 1];
@@ -337,7 +338,19 @@
     let frameId = null;
     const hasVideoCallback = typeof video.requestVideoFrameCallback === "function";
     let demoId = null;
+    let pausedAt = null, held = 0;
+    function togglePause() {
+      const now = performance.now();
+      if (pausedAt === null) pausedAt = now;
+      else {
+        held += now - pausedAt;
+        pausedAt = null;
+      }
+      return pausedAt !== null;
+    }
     function stop() {
+      pausedAt = null;
+      held = 0;
       generation++;
       if (demoId !== null) cancelAnimationFrame(demoId);
       demoId = null;
@@ -371,7 +384,7 @@
           if (id !== generation) return;
           const time = metadata?.mediaTime ?? video.currentTime;
           try {
-            if (!video.seeking && video.readyState >= 2 && time !== previousTime && !(kind2 === "file" && video.paused)) {
+            if (!video.paused && !video.seeking && video.readyState >= 2 && time !== previousTime) {
               onFrame(time);
               previousTime = time;
             }
@@ -383,7 +396,7 @@
         if (kind2 === "demo") {
           let animate = function(now) {
             if (id !== generation) return;
-            const clock2 = demoClock(Math.max(0, now - start2) / 1e3);
+            const clock2 = demoClock(Math.max(0, (pausedAt ?? now) - start2 - held) / 1e3);
             try {
               onFrame(clock2.time, clock2.start);
               demoId = requestAnimationFrame(animate);
@@ -425,7 +438,7 @@
         fail(error.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access, open a video, or try the demo." : error.message);
       }
     }
-    return { start, stop };
+    return { start, stop, togglePause };
   }
 
   // recording.js
@@ -472,6 +485,27 @@
   var playback = el("playback");
   var play = el("playBtn");
   var seek = el("seek");
+  var zoom = el("zoom");
+  var pause = el("pauseBtn");
+  var change = el("changeBtn");
+  var anchor = { x: 0.5, y: 0.5 };
+  var pivot = { ...anchor };
+  var filename = "";
+  function updateZoom() {
+    const z = zoom.valueAsNumber;
+    for (const axis of ["x", "y"]) {
+      if (z > 1) {
+        const projected = anchor[axis] + (center[axis] - anchor[axis]) * z;
+        if (projected < 0 || projected > 1) anchor[axis] = center[axis];
+      }
+    }
+    lab.style.transformOrigin = anchor.x * 100 + "% " + anchor.y * 100 + "%";
+    lab.style.transform = "scale(" + z + ")";
+    el("zoomValue").textContent = z + "\xD7";
+    zoom.setAttribute("aria-valuetext", z + " times");
+    setCenter(center);
+  }
+  zoom.oninput = updateZoom;
   var demo;
   var kind = null;
   var demoSpeed = null;
@@ -497,29 +531,32 @@
     if (!width || !height) return;
     const enabled = cropEnabled.checked;
     guide.hidden = size.disabled = !enabled;
-    const percent = (size.valueAsNumber - size.min) / (size.max - size.min) * 100;
-    size.style.setProperty("--fill", percent + "%");
+    size.setAttribute("aria-valuetext", size.value + "% of shorter side");
     crop.radius = size.valueAsNumber / 200;
     const radius = crop.radius * Math.min(width, height);
-    const target = followsPivot ? center : crop;
-    crop.x = clamp(target.x, radius / width, 1 - radius / width);
-    crop.y = clamp(target.y, radius / height, 1 - radius / height);
+    const target = followsPivot ? pivot : crop;
+    crop.x = clamp(target.x, 0, 1);
+    crop.y = clamp(target.y, 0, 1);
     locate(guide, crop);
     guide.style.width = 2 * radius / width * 100 + "%";
     const clip = enabled ? "circle(" + radius / Math.hypot(width, height) * Math.SQRT2 * 100 + "% at " + crop.x * 100 + "% " + crop.y * 100 + "%)" : "";
     output.style.clipPath = clip;
-    el("correctedPivot").hidden = enabled && Math.hypot((center.x - crop.x) * width, (center.y - crop.y) * height) > radius;
-    redrawFile();
+    el("correctedPivot").hidden = enabled && Math.hypot((pivot.x - crop.x) * width, (pivot.y - crop.y) * height) > radius;
+    redrawPaused();
   }
   function setCenter(point) {
     center = point;
-    locate(el("pivot"), point);
-    locate(el("correctedPivot"), point);
+    const z = zoom.valueAsNumber;
+    if (z === 1) anchor = { ...center };
+    pivot = { x: anchor.x + (point.x - anchor.x) * z, y: anchor.y + (point.y - anchor.y) * z };
+    locate(el("pivot"), pivot);
+    locate(el("correctedPivot"), pivot);
     updateCrop();
   }
   function recenter() {
     followsPivot = true;
-    setCenter({ x: 0.5, y: 0.5 });
+    center = anchor = { x: 0.5, y: 0.5 };
+    updateZoom();
   }
   el("recenterBtn").onclick = recenter;
   cropEnabled.onchange = size.oninput = updateCrop;
@@ -544,7 +581,7 @@
     };
   }
   dragOn(stage, (event) => {
-    const move = (next) => setCenter(imagePoint(next, stage));
+    const move = (next) => setCenter(imagePoint(next, demo ? stage : lab));
     move(event);
     return move;
   });
@@ -568,17 +605,24 @@
       updateCrop();
     };
   });
-  function arrowMove(event, point, change) {
+  function arrowMove(event, point, change2) {
     const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!delta) return;
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;
-    change({
+    change2({
       x: clamp(point.x + delta[0] * step / (lab.videoWidth || 768), 0, 1),
       y: clamp(point.y + delta[1] * step / (lab.videoHeight || 512), 0, 1)
     });
   }
-  stage.onkeydown = (event) => arrowMove(event, center, setCenter);
+  stage.onkeydown = (event) => arrowMove(event, center, (point) => {
+    const z = zoom.valueAsNumber;
+    for (const axis of ["x", "y"]) {
+      const lower = anchor[axis] * (1 - 1 / z);
+      point[axis] = clamp(point[axis], lower, lower + 1 / z);
+    }
+    setCenter(point);
+  });
   guide.onkeydown = (event) => arrowMove(event, crop, (point) => {
     followsPivot = false;
     Object.assign(crop, point);
@@ -587,17 +631,21 @@
   function changeRate() {
     if (!rpm.validity.valid) return;
     science?.setRate(rpm.valueAsNumber, kind === "file" ? 0 : lastTime ?? 0);
-    redrawFile();
+    redrawPaused();
   }
   rpm.oninput = changeRate;
   rpm.onchange = () => rpm.reportValidity();
+  function stepRate(step) {
+    rpm.value = Number(((rpm.valueAsNumber || 0) + step).toFixed(8));
+    changeRate();
+  }
+  el("rpmMinus").onclick = () => stepRate(-0.1);
+  el("rpmPlus").onclick = () => stepRate(0.1);
   rpm.onkeydown = (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
     const step = event.shiftKey ? 1 : 0.1;
-    const value = rpm.valueAsNumber || 0;
-    rpm.value = Number((value + (event.key === "ArrowUp" ? step : -step)).toFixed(8));
-    changeRate();
+    stepRate(event.key === "ArrowUp" ? step : -step);
   };
   function updateRatio() {
     views.style.setProperty("--ratio", lab.videoWidth && kind && !demo ? lab.videoWidth / lab.videoHeight : 1.5);
@@ -609,17 +657,41 @@
     stage.tabIndex = kind ? 0 : -1;
     cropEnabled.disabled = el("recenterBtn").disabled = !kind;
     if (!playback.hidden) syncPlayback();
-    const current = pending2 || kind;
-    const camera = current === "camera";
-    const file = current === "file";
-    el("cameraBtn").textContent = camera ? pending2 ? "Cancel" : "Stop camera" : "Use camera";
-    el("fileLabel").textContent = file ? pending2 ? "Cancel" : "Stop video" : "Choose video";
-    el("uploadIcon").toggleAttribute("hidden", file);
-    el("demoBtn").textContent = current === "demo" ? "Exit demo" : "Try a demo";
+    change.hidden = el("sourceName").hidden = !kind && !pending2;
+    change.textContent = pending2 ? "Cancel" : demo ? "Exit demo" : kind === "camera" ? "Stop camera" : "Change source";
+    el("sourceName").textContent = pending2 ? "Opening\u2026" : demo ? "Coriolis demo" : kind === "file" ? filename : "Live camera";
+    document.body.dataset.source = kind || "";
+    pause.hidden = kind === "file";
+    pause.disabled = !kind;
+    pauseLabel(false);
+    zoom.disabled = !kind || !!demo;
+    for (const id of ["cameraBtn", "fileBtn", "demoBtn"]) el(id).disabled = !!pending2;
     document.body.classList.toggle("playing", !!kind);
     document.body.classList.toggle("demo", kind === "demo");
     record.disabled = !kind || !canRecord || !!stopRecording;
   }
+  change.onclick = () => {
+    source.stop();
+    el("cameraBtn").focus();
+  };
+  function pauseLabel(paused) {
+    pause.title = paused ? "Resume" : "Pause";
+    pause.setAttribute("aria-label", pause.title);
+    pause.setAttribute("aria-pressed", String(paused));
+  }
+  pause.onclick = async () => {
+    if (demo) return pauseLabel(source.togglePause());
+    if (kind !== "camera") return;
+    if (!lab.paused) lab.pause();
+    else {
+      try {
+        await lab.play();
+      } catch {
+        if (kind === "camera") say("Unable to resume the camera.");
+      }
+    }
+    if (kind === "camera") pauseLabel(lab.paused);
+  };
   function clock(seconds) {
     const tenths = Math.floor(seconds * 10);
     return Math.floor(tenths / 600) + ":" + String(Math.floor(tenths / 10) % 60).padStart(2, "0") + "." + tenths % 10;
@@ -635,9 +707,12 @@
     seek.setAttribute("aria-valuetext", label);
     play.textContent = lab.ended ? "Replay" : lab.paused ? "Play" : "Pause";
   }
-  function redrawFile() {
-    if (kind !== "file" || lab.readyState < 2 || lab.seeking) return;
-    render(lab, center, science.phaseAtTime(lab.currentTime), cropEnabled.checked ? crop : null);
+  function redrawPaused() {
+    if (!kind || demo || !lab.paused || lab.readyState < 2 || lab.seeking) return;
+    renderFrame(lab, kind === "file" ? lab.currentTime : lastTime ?? 0);
+  }
+  function renderFrame(frame, time) {
+    render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null, pivot, zoom.valueAsNumber);
   }
   play.onclick = () => {
     if (lab.paused) lab.play().catch(() => {
@@ -653,7 +728,7 @@
   lab.ontimeupdate = lab.ondurationchange = lab.onplay = syncPlayback;
   lab.onseeked = lab.onpause = () => {
     syncPlayback();
-    redrawFile();
+    redrawPaused();
   };
   lab.addEventListener("ended", () => {
     if (kind === "file") {
@@ -684,13 +759,13 @@
       recenter();
       updateRatio();
       updateSourceControls();
-      say(kind === "demo" ? "Coriolis effect \xB7 Compare the gold trails at 6 and 0 rev/min." : "");
+      say(demo ? "The disk turns clockwise at 6 rpm. The speed control changes your viewing frame." : "");
     },
     onFrame(time, launchTime) {
       if (kind !== "file" && lastTime === void 0) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time);
       lastTime = time;
       const frame = demo ? demo(time, launchTime, center, science.phaseAtTime) : lab;
-      render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null);
+      renderFrame(frame, time);
     },
     onStop() {
       stopRecording?.();
@@ -698,6 +773,7 @@
       if (demoSpeed !== null) rpm.value = demoSpeed;
       demoSpeed = null;
       pending = kind = science = null;
+      zoom.value = 1;
       cropEnabled.checked = false;
       size.value = size.defaultValue;
       recenter();
@@ -721,12 +797,16 @@
   el("demoBtn").onclick = () => choose("demo");
   el("fileInput").onchange = (event) => {
     const file = event.target.files[0];
-    if (file) source.start("file", file);
+    if (file) {
+      filename = file.name;
+      source.start("file", file);
+    }
     event.target.value = "";
   };
   function recordLabel(label, recording) {
     record.setAttribute("aria-label", label);
     record.title = label;
+    el("recordText").textContent = recording ? "Stop" : "Record";
     record.setAttribute("aria-pressed", String(recording));
   }
   function exportVideo(blob) {

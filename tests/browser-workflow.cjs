@@ -22,6 +22,51 @@ async function run() {
     page.on('request', req => { if (/^https?:/.test(req.url())) errors.push(req.url()) })
     await page.goto(pathToFileURL(path.resolve(__dirname, '../index.html')).href)
     await shot('start')
+    // Step the actual demo clock through a stop and reversal. Inspect the
+    // rim screw and ball in both rendered views before WebGL clears the buffer.
+    const result = await page.evaluate(() => {
+      const raf = window.requestAnimationFrame
+      const now = performance.now
+      let draw
+      window.requestAnimationFrame = fn => { draw = fn; return 0 }
+      performance.now = () => 0
+      const canvas = document.createElement('canvas')
+      canvas.width = 768
+      canvas.height = 512
+      const ctx = canvas.getContext('2d')
+      function sample(view, radius, degrees, ball = false) {
+        const angle = degrees * Math.PI / 180
+        ctx.drawImage(view,0,0)
+        const pixels = ctx.getImageData(Math.round(384+radius*Math.cos(angle))-5,
+          Math.round(256+radius*Math.sin(angle))-5,10,10).data
+        let count = 0
+        for (let i=0; i<pixels.length; i+=4) {
+          if (ball ? pixels[i]>205 && pixels[i+2]<100 : pixels[i]>125) count++
+        }
+        return count > 8
+      }
+      function step(ms, degrees, nextRate) {
+        draw(ms)
+        const radius = 49 * ms / 1000
+        const checks = [
+          sample(demoCanvas,204,degrees), sample(correctedCanvas,204,0),
+          sample(demoCanvas,radius,0,true), sample(correctedCanvas,radius,-degrees,true)
+        ]
+        rpmInput.value = nextRate
+        rpmInput.dispatchEvent(new Event('input'))
+        return checks
+      }
+      try {
+        demoBtn.click()
+        return [step(1000,36,0), step(1500,36,-12), step(2500,-36,3), step(3500,-18,0)]
+      } finally {
+        changeBtn.click()
+        performance.now = now
+        window.requestAnimationFrame = raf
+      }
+    })
+    assert.deepEqual(result, Array.from({length:4}, () => [true,true,true,true]))
+
     assert.equal(await page.locator('.stage > :visible').count(), 0)
     const sizes = await page.locator('.surface').evaluateAll(nodes => nodes.map(n => [n.clientWidth,n.clientHeight]))
     assert.deepEqual(sizes[0], sizes[1])

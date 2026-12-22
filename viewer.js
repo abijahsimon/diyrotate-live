@@ -262,7 +262,6 @@
     const start = Math.floor(seconds / cycle) * flight;
     return { time: start + Math.min(seconds % cycle, flight), start };
   }
-  var omega = 2 * Math.PI / 10;
   var launch = (t) => ({ x: 384 + 49 * t, y: 256 });
   function relativePosition(point, pivot2, phase) {
     const x = point.x - pivot2.x, y = point.y - pivot2.y;
@@ -317,7 +316,7 @@
       }
       const trail = phases.map((angle, i) => relativePosition(launch(i / 60), origin, angle));
       trail.push(relativePosition(ball, origin, phase));
-      paint(lab2, time * omega);
+      paint(lab2, phase);
       ctx.drawImage(canvas, 0, 0);
       drawTrail(lab2, [launch(0), ball]);
       ctx.save();
@@ -759,7 +758,7 @@
       recenter();
       updateRatio();
       updateSourceControls();
-      say(demo ? "The disk turns clockwise at 6 rpm. The speed control changes your viewing frame." : "");
+      say(demo ? "Change the disk speed above. Try 0 rpm to stop it or a negative speed to reverse it." : "");
     },
     onFrame(time, launchTime) {
       if (kind !== "file" && lastTime === void 0) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time);

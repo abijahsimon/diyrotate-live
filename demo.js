@@ -1,4 +1,4 @@
-// Fixed overhead camera, 6 clockwise RPM. The ball is free to move independently of the disk.
+// Fixed overhead camera above a variable-speed disk. The ball is free to move independently of the disk.
 let art
 function makeArt() {
   if (art) return art
@@ -114,7 +114,6 @@ export function demoClock(seconds) {
   const start = Math.floor(seconds / cycle) * flight
   return {time: start + Math.min(seconds % cycle, flight), start}
 }
-const omega = 2 * Math.PI / 10
 export const launch = t => ({x: 384 + 49 * t, y: 256})
 
 // Express a laboratory position in the axes at the instant of observation.
@@ -174,7 +173,8 @@ export function createDemo(canvas) {
     }
     const trail = phases.map((angle, i) => relativePosition(launch(i / 60), origin, angle))
     trail.push(relativePosition(ball, origin, phase))
-    paint(lab, time * omega)
+    // Use the same integrated angle as the inverse WebGL transform.
+    paint(lab, phase)
     ctx.drawImage(canvas, 0, 0)
     drawTrail(lab, [launch(0), ball])
     // Undo just the current view transform before the shared WebGL pass.

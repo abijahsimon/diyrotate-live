@@ -292,7 +292,7 @@ const source = createSource(lab, {
     recenter()
     updateRatio()
     updateSourceControls()
-    say(demo ? 'The disk turns clockwise at 6 rpm. The speed control changes your viewing frame.' : '')
+    say(demo ? 'Change the disk speed above. Try 0 rpm to stop it or a negative speed to reverse it.' : '')
   },
   onFrame(time, launchTime) {
     if (kind !== 'file' && lastTime === undefined) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time)

@@ -11,17 +11,13 @@ function makeArt() {
   const d = disk.getContext('2d')
   const tau = 2 * Math.PI
 
-  const shade = bg.createRadialGradient(384, 256, 40, 384, 256, 510)
-  shade.addColorStop(0, '#123c41')
-  shade.addColorStop(1, '#09272e')
-  bg.fillStyle = shade
-  bg.fillRect(0, 0, 768, 512)
-  bg.strokeStyle = 'rgba(44, 126, 132, .42)'
-  bg.lineWidth = 1
-  bg.beginPath()
-  for (let x = 0; x < 768; x += 32) { bg.moveTo(x + .5, 0); bg.lineTo(x + .5, 512) }
-  for (let y = 0; y < 512; y += 32) { bg.moveTo(0, y + .5); bg.lineTo(768, y + .5) }
-  bg.stroke()
+  // Four fixed laboratory landmarks behind the spinning disk.
+  const colors = ['#72bce7', '#f5ce66', '#b4a0dc', '#ec846c']
+  const w = backdrop.width / 2, h = backdrop.height / 2
+  colors.forEach((color, i) => {
+    bg.fillStyle = color
+    bg.fillRect((i % 2) * w, Math.floor(i / 2) * h, w, h)
+  })
 
   d.translate(200, 200)
   const metal = d.createLinearGradient(-150, -190, 150, 190)

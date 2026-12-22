@@ -133,8 +133,8 @@ h2 { font-size: clamp(1.16rem,1.57vw,1.6rem); letter-spacing: -.025em }
 }
 #labStage { cursor: crosshair; touch-action: none }
 /* Continue the demo's 24 × 16 grid into the space around the image. */
-body:is(:not(.playing), .demo) #labStage { overflow: visible }
-body:is(:not(.playing), .demo) #labStage::before {
+.demo #labStage { overflow: visible }
+.demo #labStage::before {
   content: '';
   position: absolute;
   pointer-events: none;
@@ -145,8 +145,25 @@ body:is(:not(.playing), .demo) #labStage::before {
 }
 .stage:focus-visible { outline-offset: -4px }
 .stage > video, .stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
-.playing .preview { display: none }
-.demo #labStage .preview { display: block }
+body:not(.playing) .stage > *, body:not(.demo) #demoCanvas { display: none }
+body:not(.playing) #labStage { cursor: default; pointer-events: none }
+#playback, footer {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  height: var(--foot);
+  min-width: 0;
+}
+footer { grid-column: 2 }
+#playback { display: flex; align-items: center; gap: 12px; padding: 0 14px }
+#playBtn { min-width: 5em; padding-inline: 8px }
+#seek { flex: 1; min-width: 0; height: 44px; accent-color: var(--teal) }
+#timeLabel { font-variant-numeric: tabular-nums; font-size: .9rem }
+@media (max-width: 750px) {
+  footer { grid-column: 1 }
+  #playback { gap: 6px; padding-inline: 6px; font-size: .85rem }
+  #timeLabel { font-size: .75rem }
+}
 .cross { position: absolute; color: white; pointer-events: none; filter: drop-shadow(0 1px 1px #1236) }
 .cross::before { width: 24px; height: 2px }
 .cross::after { width: 2px; height: 24px }
@@ -217,7 +234,12 @@ footer label { gap: 12px; white-space: nowrap }
 #exportLink { color: var(--teal); font-weight: 650; margin-left: auto; white-space: nowrap }
 .views.present { position: fixed; inset: 0; z-index: 1; padding: var(--gap); background: var(--sea); align-content: center; overflow: auto }
 .present footer, .present #cropGuide, .present .cross { display: none }
-.present .stage { width: min(100%,calc(var(--ratio) * (100dvh - var(--head) - 2 * var(--gap) - 4px))) }
+.present:has(#playback:not([hidden])) { --controls: calc(var(--foot) + var(--gap)) }
+.present #playback { grid-column: 1 / -1 }
+.views.solo { grid-template-columns: 1fr }
+.solo article:first-child, .present:not(.solo) #rotatingBtn { display: none }
+.present .corners { transform: scale(.75) }
+.present .stage { width: min(100%,calc(var(--ratio) * (100dvh - var(--controls, 0px) - var(--head) - 2 * var(--gap) - 4px))) }
 @media (max-width: 1160px) {
   .toolbar { font-size: .9rem }
   .toolbar button { padding-inline: 12px; gap: 8px }
@@ -255,7 +277,7 @@ footer label { gap: 12px; white-space: nowrap }
 }
 @media (max-width: 600px) and (orientation: portrait) {
   .present { grid-template-columns: 1fr }
-  .present .stage { width: min(100%,calc(var(--ratio) * (50dvh - var(--head) - 2 * var(--gap) - 4px))) }
+  .present:not(.solo) .stage { width: min(100%,calc(var(--ratio) * (50dvh - var(--controls, 0px) / 2 - var(--head) - 2 * var(--gap) - 4px))) }
 }
 @media (max-width: 440px) {
   .target, #uploadIcon { display: none }

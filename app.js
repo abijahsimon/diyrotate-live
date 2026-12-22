@@ -2,7 +2,7 @@ import { createRenderer } from './renderer.js'
 import { createScience } from './science.js'
 import { createSource } from './source.js'
 import { recordCanvas } from './recording.js'
-import { createDemo, drawPreview } from './demo.js'
+import { createDemo } from './demo.js'
 
 const el = id => document.getElementById(id)
 const views = document.querySelector('.views')
@@ -16,12 +16,9 @@ const guide = el('cropGuide')
 const record = el('recordBtn')
 const download = el('exportLink')
 const canRecord = typeof MediaRecorder !== 'undefined' && !!output.captureStream
-const previews = document.querySelectorAll('.preview')
-function showPreview() {
-  drawPreview(previews[0], false)
-  drawPreview(previews[1], true)
-}
-showPreview()
+const playback = el('playback')
+const play = el('playBtn')
+const seek = el('seek')
 let demo
 
 let kind = null
@@ -59,9 +56,10 @@ function updateCrop() {
   // masks the recorded pixels, excluding the handles and pivot guides.
   const clip = enabled ? 'circle(' + (radius / Math.hypot(width,height) * Math.SQRT2 * 100) +
     '% at ' + crop.x * 100 + '% ' + crop.y * 100 + '%)' : ''
-  previews[1].style.clipPath = output.style.clipPath = clip
+  output.style.clipPath = clip
   el('correctedPivot').hidden = enabled &&
     Math.hypot((center.x-crop.x)*width, (center.y-crop.y)*height) > radius
+  redrawFile()
 }
 function setCenter(point) {
   center = point
@@ -136,7 +134,9 @@ guide.onkeydown = event => arrowMove(event, crop, point => {
   updateCrop()
 })
 function changeRate() {
-  if (rpm.validity.valid) science?.setRate(rpm.valueAsNumber, lastTime ?? 0)
+  if (!rpm.validity.valid) return
+  science?.setRate(rpm.valueAsNumber, kind === 'file' ? 0 : lastTime ?? 0)
+  redrawFile()
 }
 rpm.oninput = changeRate
 rpm.onchange = () => rpm.reportValidity()
@@ -155,6 +155,10 @@ function updateRatio() {
 }
 lab.onresize = updateRatio
 function updateSourceControls(pending) {
+  playback.hidden = kind !== 'file'
+  stage.tabIndex = kind ? 0 : -1
+  cropEnabled.disabled = el('recenterBtn').disabled = !kind
+  if (!playback.hidden) syncPlayback()
   const current = pending || kind
   const camera = current === 'camera'
   const file = current === 'file'
@@ -166,6 +170,46 @@ function updateSourceControls(pending) {
   document.body.classList.toggle('demo', kind === 'demo')
   record.disabled = !kind || !canRecord || !!stopRecording
 }
+function clock(seconds) {
+  const tenths = Math.floor(seconds * 10)
+  return Math.floor(tenths / 600) + ':' + String(Math.floor(tenths / 10) % 60).padStart(2, '0') + '.' + tenths % 10
+}
+function syncPlayback() {
+  if (kind !== 'file') return
+  const duration = Number.isFinite(lab.duration) ? lab.duration :
+    lab.seekable.length ? lab.seekable.end(lab.seekable.length - 1) : 0
+  seek.disabled = !(duration > 0 && Number.isFinite(duration))
+  seek.max = seek.disabled ? 0 : duration
+  seek.value = lab.currentTime
+  const label = clock(lab.currentTime) + ' / ' + (seek.disabled ? '–:––' : clock(duration))
+  el('timeLabel').textContent = label
+  seek.setAttribute('aria-valuetext', label)
+  play.textContent = lab.ended ? 'Replay' : lab.paused ? 'Play' : 'Pause'
+}
+function redrawFile() {
+  if (kind !== 'file' || lab.readyState < 2 || lab.seeking) return
+  render(lab, center, science.phaseAtTime(lab.currentTime), cropEnabled.checked ? crop : null)
+}
+play.onclick = () => {
+  if (lab.paused) lab.play().catch(() => { if (kind === 'file') say('Unable to play this video.') })
+  else lab.pause()
+}
+seek.oninput = () => {
+  lab.pause()
+  lab.currentTime = seek.valueAsNumber
+  syncPlayback()
+}
+lab.ontimeupdate = lab.ondurationchange = lab.onplay = syncPlayback
+lab.onseeked = lab.onpause = () => {
+  syncPlayback()
+  redrawFile()
+}
+lab.addEventListener('ended', () => {
+  if (kind === 'file') {
+    stopRecording?.()
+    syncPlayback()
+  }
+})
 let pending = null
 const source = createSource(lab, {
   onPending(type) {
@@ -178,11 +222,11 @@ const source = createSource(lab, {
     pending = null
     kind = type
     if (kind === 'demo') {
-      demo = createDemo(previews[0])
+      demo = createDemo(el('demoCanvas'))
       demoSpeed = rpm.value
       rpm.value = '6'
     }
-    science = createScience()
+    science = createScience({rateRpm: type === 'file' ? rpm.valueAsNumber : 0})
     lastTime = undefined
     cropEnabled.checked = kind === 'demo'
     size.value = size.defaultValue
@@ -192,21 +236,18 @@ const source = createSource(lab, {
     say(kind === 'demo' ? 'Coriolis effect · Compare the gold trails at 6 and 0 rev/min.' : '')
   },
   onFrame(time, launchTime) {
-    if (lastTime === undefined) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time)
+    if (kind !== 'file' && lastTime === undefined) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time)
     lastTime = time
     const frame = demo ? demo(time, launchTime, center, science.phaseAtTime) : lab
     render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null)
   },
   onStop() {
     stopRecording?.()
-    if (demo) {
-      demo = null
-      showPreview()
-    }
+    demo = null
     if (demoSpeed !== null) rpm.value = demoSpeed
     demoSpeed = null
     pending = kind = science = null
-    cropEnabled.checked = true
+    cropEnabled.checked = false
     size.value = size.defaultValue
     recenter()
     updateRatio()
@@ -264,24 +305,32 @@ record.onclick = () => {
     say('Recording the rotating frame.')
   } catch (error) { say('Recording unavailable. ' + error.message) }
 }
-function present(enabled) {
-  views.classList.toggle('present', enabled)
-  const label = enabled ? 'Exit fullscreen' : 'Enter fullscreen'
-  el('fullscreenBtn').title = label
-  el('fullscreenBtn').setAttribute('aria-label', label)
-}
-el('fullscreenBtn').onclick = async () => {
-  if (document.fullscreenElement) return document.exitFullscreen()
-  if (views.classList.contains('present')) return present(false)
-  present(true)
-  try {
-    await views.requestFullscreen()
-  } catch {
-    // Keep the viewport-filling layout on devices without native fullscreen.
-    el('fullscreenBtn').focus()
+const expanders = [el('fullscreenBtn'), el('rotatingBtn')]
+function present(button) {
+  views.classList.toggle('present', !!button)
+  views.classList.toggle('solo', button === expanders[1])
+  for (const control of expanders) {
+    const target = control === expanders[0] ? 'both frames' : 'rotating frame'
+    control.title = control === button ? 'Exit fullscreen' : 'Show ' + target + ' fullscreen'
+    control.setAttribute('aria-label', control.title)
   }
 }
-document.addEventListener('fullscreenchange', () => present(!!document.fullscreenElement))
+for (const button of expanders) {
+  button.onclick = async () => {
+    if (document.fullscreenElement) return document.exitFullscreen()
+    if (views.classList.contains('present')) return present(null)
+    present(button)
+    try {
+      await views.requestFullscreen()
+    } catch {
+      button.focus()
+    }
+  }
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) present(null)
+})
+updateSourceControls()
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.fullscreenElement) present(false)
 })

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#102f34">
   <title>DIYrotate — Rotating reference frames</title>
-  <link rel="stylesheet" href="style.css?v=d1b94cba776a">
-  <script defer src="viewer.js?v=00b655dc7fef"></script>
+  <link rel="stylesheet" href="style.css?v=b236ba8d23e7">
+  <script defer src="viewer.js?v=133e1117f56a"></script>
 </head>
 <body>
   <header class="masthead">
@@ -40,36 +40,45 @@
       <article>
         <header>
           <h2>Laboratory frame</h2>
-          <button id="fullscreenBtn" class="icon" aria-label="Enter fullscreen" title="Enter fullscreen">
+          <button id="fullscreenBtn" class="icon" aria-label="Show both frames fullscreen" title="Show both frames fullscreen">
             <span class="corners" aria-hidden="true"></span>
           </button>
         </header>
         <div class="surface">
           <div class="stage" id="labStage" tabindex="0" role="application" aria-label="Rotation center. Click or drag to the axle, or move with arrow keys. Hold Shift for ten pixels." title="Click or drag to the rotation center">
             <video id="labVideo" muted playsinline></video>
-            <canvas class="preview" width="768" height="512" aria-label="Laboratory frame preview"></canvas>
+            <canvas id="demoCanvas" width="768" height="512" aria-label="Coriolis demonstration"></canvas>
             <span class="cross" id="pivot" aria-hidden="true"></span>
           </div>
         </div>
       </article>
       <article>
-        <header><h2>Rotating frame</h2></header>
+        <header>
+          <h2>Rotating frame</h2>
+          <button id="rotatingBtn" class="icon" aria-label="Show rotating frame fullscreen" title="Show rotating frame fullscreen">
+            <span class="corners" aria-hidden="true"></span>
+          </button>
+        </header>
         <div class="surface">
           <div class="stage" id="canvasStage">
             <canvas id="correctedCanvas" aria-label="Corrected video"></canvas>
-            <canvas class="preview" width="768" height="512" aria-label="Rotating frame preview"></canvas>
             <span class="cross" id="correctedPivot" aria-hidden="true"></span>
             <div id="cropGuide" tabindex="0" role="application" aria-label="Crop position. Drag or use arrow keys to move the circle. Use the size slider to resize.">
               <i class="north"></i><i class="east"></i><i class="south"></i><i class="west"></i>
             </div>
           </div>
         </div>
-        <footer>
-          <label class="toggle"><input type="checkbox" role="switch" id="cropEnabled" checked>Circle crop</label>
+      </article>
+      <div id="playback" hidden>
+        <button id="playBtn">Play</button>
+        <input id="seek" type="range" min="0" step="0.01" value="0" aria-label="Video position">
+        <span id="timeLabel"></span>
+      </div>
+      <footer>
+          <label class="toggle"><input type="checkbox" role="switch" id="cropEnabled" disabled>Circle crop</label>
           <label class="size">Size <input type="range" id="cropSize" min="10" max="100" value="88" aria-label="Circle size"></label>
           <button id="recordBtn" class="icon" title="Record rotating view" aria-label="Record rotating view" disabled></button>
-        </footer>
-      </article>
+      </footer>
     </section>
     <div class="feedback">
       <span role="status" id="statusText"></span>

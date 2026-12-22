@@ -22,21 +22,10 @@ async function run() {
     page.on('request', req => { if (/^https?:/.test(req.url())) errors.push(req.url()) })
     await page.goto(pathToFileURL(path.resolve(__dirname, '../index.html')).href)
     await shot('start')
-    // The opening illustration has no light calibration ticks on either rim.
-    const ticks = await page.locator('.preview').evaluateAll(canvases => canvases.map(canvas => {
-      const ctx = canvas.getContext('2d')
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
-      let count = 0
-      for (let i = 0; i < 360; i++) {
-        const a = i * Math.PI / 180
-        const x = Math.round(384 + 176 * Math.cos(a))
-        const y = Math.round(256 + 176 * Math.sin(a))
-        const offset = (y * canvas.width + x) * 4
-        if (pixels[offset] > 160 && pixels[offset+1] > 180 && pixels[offset+2] > 150) count++
-      }
-      return count
-    }))
-    assert.deepEqual(ticks, [0, 0])
+    assert.equal(await page.locator('.stage > :visible').count(), 0)
+    const sizes = await page.locator('.surface').evaluateAll(nodes => nodes.map(n => [n.clientWidth,n.clientHeight]))
+    assert.deepEqual(sizes[0], sizes[1])
+    assert.ok(await page.locator('#playback').isHidden())
     assert.equal(await page.locator('.classroom').getAttribute('href'), 'https://diynamics.science/')
     const speed = page.locator('#rpmInput')
     await speed.fill('-6.5')
@@ -72,7 +61,7 @@ async function run() {
           return r > 175 && g > 140 && r > b + 55
         })
       }
-      return [samples(document.querySelector('#labStage .preview'), false),
+      return [samples(document.querySelector('#demoCanvas'), false),
         samples(video, true), samples(video, false)]
     })
     assert.deepEqual(traces, [[true,true,true], [true,true,true], [false,false,false]])
@@ -133,10 +122,40 @@ async function run() {
       return [pixel(10,10), pixel(384,256)]
     })
     assert.ok(Math.max(...samples[0]) < 12 && Math.max(...samples[1]) > 35)
+    await click('playBtn')
+    await page.waitForFunction(() => labVideo.paused && !seek.disabled)
+    await shot('file')
+    const slider = page.locator('#seek')
+    const box = await slider.boundingBox()
+    for (const fraction of [.7, .2, .7]) {
+      await slider.click({position: {x: box.width * fraction, y: box.height/2}})
+      await page.waitForFunction(f => labVideo.paused && !labVideo.seeking &&
+        Math.abs(labVideo.currentTime / Number(seek.max) - f) < .06, fraction)
+      await page.waitForFunction(() => {
+        const gl = correctedCanvas.getContext('webgl')
+        const program = gl.getParameter(gl.CURRENT_PROGRAM)
+        const [c,s] = gl.getUniform(program, gl.getUniformLocation(program, 'rotation'))
+        const angle = labVideo.currentTime * rpmInput.valueAsNumber * Math.PI / 30
+        return Math.hypot(c - Math.cos(angle), s - Math.sin(angle)) < 1e-5
+      })
+    }
+    await click('rotatingBtn')
+    await page.waitForFunction(() => !!document.fullscreenElement)
+    assert.ok(await page.locator('#labStage').isHidden())
+    assert.ok(await slider.isVisible())
+    assert.ok((await page.locator('#canvasStage').boundingBox()).width > sizes[0][0])
+    await shot('solo')
+    await slider.press('ArrowRight')
+    await click('rotatingBtn')
+    await page.waitForFunction(() => !document.fullscreenElement)
+    await click('playBtn')
+    await page.waitForFunction(() => labVideo.ended && playBtn.textContent === 'Replay')
+    await click('playBtn')
+    await page.waitForFunction(() => !labVideo.paused && labVideo.currentTime < .5)
     await click('cameraBtn')
     await page.waitForFunction(() => labVideo.srcObject?.getVideoTracks()[0]?.label && !recordBtn.disabled)
     assert.ok(await guide.isHidden())
-    assert.ok(await page.locator('.preview').first().isHidden())
+    assert.ok(await page.locator('#demoCanvas').first().isHidden())
     await shot('camera')
     await page.evaluate(() => { window.testTrack = labVideo.srcObject.getVideoTracks()[0] })
     await click('cameraBtn')
@@ -151,7 +170,7 @@ async function run() {
     }
     await click('demoBtn')
     assert.deepEqual(errors, [])
-    console.log('Signed speed, crop geometry, recording, playback, camera, fullscreen and responsive checks passed.')
+    console.log('Blank equal views, signed speed, crop, recording, seeking, replay, camera, both fullscreen modes and responsive checks passed.')
   } finally {
     await browser.close()
   }

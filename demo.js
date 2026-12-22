@@ -1,7 +1,7 @@
 // Fixed overhead camera, 6 clockwise RPM. The ball is free to move independently of the disk.
-const art = new Map()
-function makeArt(ticks) {
-  if (art.has(ticks)) return art.get(ticks)
+let art
+function makeArt() {
+  if (art) return art
   const backdrop = document.createElement('canvas')
   backdrop.width = 768
   backdrop.height = 512
@@ -71,7 +71,7 @@ function makeArt(ticks) {
   d.moveTo(0, -127); d.lineTo(0, 127)
   d.stroke()
   d.fillStyle = '#e4f0df'
-  if (ticks) for (let i = 0; i < 144; i++) {
+  for (let i = 0; i < 144; i++) {
     d.save()
     d.rotate(i * tau / 144)
     const major = i % 36 === 0, medium = i % 6 === 0
@@ -93,13 +93,12 @@ function makeArt(ticks) {
     d.fillRect(173, -.7, 6, 1.4)
     d.restore()
   }
-  const result = {backdrop, disk}
-  art.set(ticks, result)
-  return result
+  art = {backdrop, disk}
+  return art
 }
 
-function paint(ctx, angle, ticks) {
-  const {backdrop, disk} = makeArt(ticks)
+function paint(ctx, angle) {
+  const {backdrop, disk} = makeArt()
   ctx.drawImage(backdrop, 0, 0)
   ctx.save()
   ctx.translate(384, 256)
@@ -153,18 +152,6 @@ function drawTrail(ctx, points) {
   ctx.restore()
 }
 
-// A tick-free snapshot of the same launch in the two frames.
-export function drawPreview(canvas, rotating) {
-  const ctx = canvas.getContext('2d')
-  const t = 3.6
-  paint(ctx, rotating ? 0 : omega*t, false)
-  const pivot = {x:384, y:256}
-  drawTrail(ctx, Array.from({length: 121}, (_, i) => {
-    const time = t*i/120
-    return relativePosition(launch(time), pivot, rotating ? omega*time : 0)
-  }))
-}
-
 export function createDemo(canvas) {
   const lab = canvas.getContext('2d')
   const frame = document.createElement('canvas')
@@ -187,7 +174,7 @@ export function createDemo(canvas) {
     }
     const trail = phases.map((angle, i) => relativePosition(launch(i / 60), origin, angle))
     trail.push(relativePosition(ball, origin, phase))
-    paint(lab, time * omega, true)
+    paint(lab, time * omega)
     ctx.drawImage(canvas, 0, 0)
     drawTrail(lab, [launch(0), ball])
     // Undo just the current view transform before the shared WebGL pass.

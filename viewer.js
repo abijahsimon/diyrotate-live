@@ -137,9 +137,9 @@
   }
 
   // demo.js
-  var art = /* @__PURE__ */ new Map();
-  function makeArt(ticks) {
-    if (art.has(ticks)) return art.get(ticks);
+  var art;
+  function makeArt() {
+    if (art) return art;
     const backdrop = document.createElement("canvas");
     backdrop.width = 768;
     backdrop.height = 512;
@@ -214,7 +214,7 @@
     d.lineTo(0, 127);
     d.stroke();
     d.fillStyle = "#e4f0df";
-    if (ticks) for (let i = 0; i < 144; i++) {
+    for (let i = 0; i < 144; i++) {
       d.save();
       d.rotate(i * tau / 144);
       const major = i % 36 === 0, medium = i % 6 === 0;
@@ -242,12 +242,11 @@
       d.fillRect(173, -0.7, 6, 1.4);
       d.restore();
     }
-    const result = { backdrop, disk };
-    art.set(ticks, result);
-    return result;
+    art = { backdrop, disk };
+    return art;
   }
-  function paint(ctx, angle, ticks) {
-    const { backdrop, disk } = makeArt(ticks);
+  function paint(ctx, angle) {
+    const { backdrop, disk } = makeArt();
     ctx.drawImage(backdrop, 0, 0);
     ctx.save();
     ctx.translate(384, 256);
@@ -296,16 +295,6 @@
     ctx.fill();
     ctx.restore();
   }
-  function drawPreview(canvas, rotating) {
-    const ctx = canvas.getContext("2d");
-    const t = 3.6;
-    paint(ctx, rotating ? 0 : omega * t, false);
-    const pivot = { x: 384, y: 256 };
-    drawTrail(ctx, Array.from({ length: 121 }, (_, i) => {
-      const time = t * i / 120;
-      return relativePosition(launch(time), pivot, rotating ? omega * time : 0);
-    }));
-  }
   function createDemo(canvas) {
     const lab2 = canvas.getContext("2d");
     const frame = document.createElement("canvas");
@@ -327,7 +316,7 @@
       }
       const trail = phases.map((angle, i) => relativePosition(launch(i / 60), origin, angle));
       trail.push(relativePosition(ball, origin, phase));
-      paint(lab2, time * omega, true);
+      paint(lab2, time * omega);
       ctx.drawImage(canvas, 0, 0);
       drawTrail(lab2, [launch(0), ball]);
       ctx.save();
@@ -382,7 +371,7 @@
           if (id !== generation) return;
           const time = metadata?.mediaTime ?? video.currentTime;
           try {
-            if (video.readyState >= 2 && time !== previousTime) {
+            if (!video.seeking && video.readyState >= 2 && time !== previousTime && !(kind2 === "file" && video.paused)) {
               onFrame(time);
               previousTime = time;
             }
@@ -394,9 +383,9 @@
         if (kind2 === "demo") {
           let animate = function(now) {
             if (id !== generation) return;
-            const clock = demoClock(Math.max(0, now - start2) / 1e3);
+            const clock2 = demoClock(Math.max(0, now - start2) / 1e3);
             try {
-              onFrame(clock.time, clock.start);
+              onFrame(clock2.time, clock2.start);
               demoId = requestAnimationFrame(animate);
             } catch (error) {
               fail(error.message);
@@ -426,7 +415,7 @@
           video.srcObject = stream;
         }
         video.onerror = () => fail("This video could not be decoded. Try an MP4 or WebM file.");
-        video.onended = () => fail("Video finished.");
+        if (kind2 !== "file") video.onended = () => fail("Video finished.");
         await video.play();
         if (id !== generation) return;
         onReady(kind2);
@@ -480,12 +469,9 @@
   var record = el("recordBtn");
   var download = el("exportLink");
   var canRecord = typeof MediaRecorder !== "undefined" && !!output.captureStream;
-  var previews = document.querySelectorAll(".preview");
-  function showPreview() {
-    drawPreview(previews[0], false);
-    drawPreview(previews[1], true);
-  }
-  showPreview();
+  var playback = el("playback");
+  var play = el("playBtn");
+  var seek = el("seek");
   var demo;
   var kind = null;
   var demoSpeed = null;
@@ -521,8 +507,9 @@
     locate(guide, crop);
     guide.style.width = 2 * radius / width * 100 + "%";
     const clip = enabled ? "circle(" + radius / Math.hypot(width, height) * Math.SQRT2 * 100 + "% at " + crop.x * 100 + "% " + crop.y * 100 + "%)" : "";
-    previews[1].style.clipPath = output.style.clipPath = clip;
+    output.style.clipPath = clip;
     el("correctedPivot").hidden = enabled && Math.hypot((center.x - crop.x) * width, (center.y - crop.y) * height) > radius;
+    redrawFile();
   }
   function setCenter(point) {
     center = point;
@@ -598,7 +585,9 @@
     updateCrop();
   });
   function changeRate() {
-    if (rpm.validity.valid) science?.setRate(rpm.valueAsNumber, lastTime ?? 0);
+    if (!rpm.validity.valid) return;
+    science?.setRate(rpm.valueAsNumber, kind === "file" ? 0 : lastTime ?? 0);
+    redrawFile();
   }
   rpm.oninput = changeRate;
   rpm.onchange = () => rpm.reportValidity();
@@ -616,6 +605,10 @@
   }
   lab.onresize = updateRatio;
   function updateSourceControls(pending2) {
+    playback.hidden = kind !== "file";
+    stage.tabIndex = kind ? 0 : -1;
+    cropEnabled.disabled = el("recenterBtn").disabled = !kind;
+    if (!playback.hidden) syncPlayback();
     const current = pending2 || kind;
     const camera = current === "camera";
     const file = current === "file";
@@ -627,6 +620,47 @@
     document.body.classList.toggle("demo", kind === "demo");
     record.disabled = !kind || !canRecord || !!stopRecording;
   }
+  function clock(seconds) {
+    const tenths = Math.floor(seconds * 10);
+    return Math.floor(tenths / 600) + ":" + String(Math.floor(tenths / 10) % 60).padStart(2, "0") + "." + tenths % 10;
+  }
+  function syncPlayback() {
+    if (kind !== "file") return;
+    const duration = Number.isFinite(lab.duration) ? lab.duration : lab.seekable.length ? lab.seekable.end(lab.seekable.length - 1) : 0;
+    seek.disabled = !(duration > 0 && Number.isFinite(duration));
+    seek.max = seek.disabled ? 0 : duration;
+    seek.value = lab.currentTime;
+    const label = clock(lab.currentTime) + " / " + (seek.disabled ? "\u2013:\u2013\u2013" : clock(duration));
+    el("timeLabel").textContent = label;
+    seek.setAttribute("aria-valuetext", label);
+    play.textContent = lab.ended ? "Replay" : lab.paused ? "Play" : "Pause";
+  }
+  function redrawFile() {
+    if (kind !== "file" || lab.readyState < 2 || lab.seeking) return;
+    render(lab, center, science.phaseAtTime(lab.currentTime), cropEnabled.checked ? crop : null);
+  }
+  play.onclick = () => {
+    if (lab.paused) lab.play().catch(() => {
+      if (kind === "file") say("Unable to play this video.");
+    });
+    else lab.pause();
+  };
+  seek.oninput = () => {
+    lab.pause();
+    lab.currentTime = seek.valueAsNumber;
+    syncPlayback();
+  };
+  lab.ontimeupdate = lab.ondurationchange = lab.onplay = syncPlayback;
+  lab.onseeked = lab.onpause = () => {
+    syncPlayback();
+    redrawFile();
+  };
+  lab.addEventListener("ended", () => {
+    if (kind === "file") {
+      stopRecording?.();
+      syncPlayback();
+    }
+  });
   var pending = null;
   var source = createSource(lab, {
     onPending(type) {
@@ -639,11 +673,11 @@
       pending = null;
       kind = type;
       if (kind === "demo") {
-        demo = createDemo(previews[0]);
+        demo = createDemo(el("demoCanvas"));
         demoSpeed = rpm.value;
         rpm.value = "6";
       }
-      science = createScience();
+      science = createScience({ rateRpm: type === "file" ? rpm.valueAsNumber : 0 });
       lastTime = void 0;
       cropEnabled.checked = kind === "demo";
       size.value = size.defaultValue;
@@ -653,21 +687,18 @@
       say(kind === "demo" ? "Coriolis effect \xB7 Compare the gold trails at 6 and 0 rev/min." : "");
     },
     onFrame(time, launchTime) {
-      if (lastTime === void 0) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time);
+      if (kind !== "file" && lastTime === void 0) science.setRate(rpm.validity.valid ? rpm.valueAsNumber : 0, time);
       lastTime = time;
       const frame = demo ? demo(time, launchTime, center, science.phaseAtTime) : lab;
       render(frame, center, science.phaseAtTime(time), cropEnabled.checked ? crop : null);
     },
     onStop() {
       stopRecording?.();
-      if (demo) {
-        demo = null;
-        showPreview();
-      }
+      demo = null;
       if (demoSpeed !== null) rpm.value = demoSpeed;
       demoSpeed = null;
       pending = kind = science = null;
-      cropEnabled.checked = true;
+      cropEnabled.checked = false;
       size.value = size.defaultValue;
       recenter();
       updateRatio();
@@ -726,23 +757,32 @@
       say("Recording unavailable. " + error.message);
     }
   };
-  function present(enabled) {
-    views.classList.toggle("present", enabled);
-    const label = enabled ? "Exit fullscreen" : "Enter fullscreen";
-    el("fullscreenBtn").title = label;
-    el("fullscreenBtn").setAttribute("aria-label", label);
-  }
-  el("fullscreenBtn").onclick = async () => {
-    if (document.fullscreenElement) return document.exitFullscreen();
-    if (views.classList.contains("present")) return present(false);
-    present(true);
-    try {
-      await views.requestFullscreen();
-    } catch {
-      el("fullscreenBtn").focus();
+  var expanders = [el("fullscreenBtn"), el("rotatingBtn")];
+  function present(button) {
+    views.classList.toggle("present", !!button);
+    views.classList.toggle("solo", button === expanders[1]);
+    for (const control of expanders) {
+      const target = control === expanders[0] ? "both frames" : "rotating frame";
+      control.title = control === button ? "Exit fullscreen" : "Show " + target + " fullscreen";
+      control.setAttribute("aria-label", control.title);
     }
-  };
-  document.addEventListener("fullscreenchange", () => present(!!document.fullscreenElement));
+  }
+  for (const button of expanders) {
+    button.onclick = async () => {
+      if (document.fullscreenElement) return document.exitFullscreen();
+      if (views.classList.contains("present")) return present(null);
+      present(button);
+      try {
+        await views.requestFullscreen();
+      } catch {
+        button.focus();
+      }
+    };
+  }
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) present(null);
+  });
+  updateSourceControls();
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !document.fullscreenElement) present(false);
   });

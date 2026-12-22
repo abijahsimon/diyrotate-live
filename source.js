@@ -64,7 +64,7 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
         video.srcObject = stream
       }
       video.onerror = () => fail('This video could not be decoded. Try an MP4 or WebM file.')
-      video.onended = () => fail('Video finished.')
+      if (kind !== 'file') video.onended = () => fail('Video finished.')
       await video.play()
       if (id !== generation) return
       onReady(kind)
@@ -73,7 +73,7 @@ export function createSource(video, {onPending, onReady, onFrame, onStop, onErro
         if (id !== generation) return
         const time = metadata?.mediaTime ?? video.currentTime
         try {
-          if (video.readyState >= 2 && time !== previousTime) {
+          if (!video.seeking && video.readyState >= 2 && time !== previousTime && !(kind === 'file' && video.paused)) {
             onFrame(time)
             previousTime = time
           }

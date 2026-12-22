@@ -45,10 +45,23 @@ async function run() {
         }
         return count > 8
       }
+      function quadrants(view, degrees) {
+        ctx.drawImage(view, 0, 0)
+        return [45,135,225,315].map(offset => {
+          const angle = (degrees + offset) * Math.PI / 180
+          const x = Math.round(384 + 154*Math.cos(angle))
+          const y = Math.round(256 + 154*Math.sin(angle))
+          const [r,g,b] = ctx.getImageData(x,y,1,1).data
+          if (b > r && b > g) return 'blue'
+          if (g > r) return 'green'
+          return g > 120 ? 'yellow' : 'red'
+        }).join() === 'yellow,green,blue,red'
+      }
       function step(ms, degrees, nextRate) {
         draw(ms)
         const radius = 49 * ms / 1000
         const checks = [
+          quadrants(demoCanvas,degrees), quadrants(correctedCanvas,0),
           sample(demoCanvas,204,degrees), sample(correctedCanvas,204,0),
           sample(demoCanvas,radius,0,true), sample(correctedCanvas,radius,-degrees,true)
         ]
@@ -65,7 +78,7 @@ async function run() {
         window.requestAnimationFrame = raf
       }
     })
-    assert.deepEqual(result, Array.from({length:4}, () => [true,true,true,true]))
+    assert.deepEqual(result, Array.from({length:4}, () => Array(6).fill(true)))
 
     assert.equal(await page.locator('.stage > :visible').count(), 0)
     const sizes = await page.locator('.surface').evaluateAll(nodes => nodes.map(n => [n.clientWidth,n.clientHeight]))
@@ -84,7 +97,7 @@ async function run() {
     assert.equal(await speed.inputValue(), '6')
     await page.waitForFunction(() => {
       const pixel = demoCanvas.getContext('2d').getImageData(555,256,1,1).data
-      return pixel[0]>200 && pixel[1]>180 && pixel[2]<145
+      return pixel[0]>225 && pixel[1]>190 && pixel[2]>90 && pixel[2]<145
     })
     await click('recordBtn')
     await page.waitForTimeout(450)
@@ -109,7 +122,13 @@ async function run() {
           const x = Math.floor(384 + 49*t*Math.cos(angle))
           const y = Math.floor(256 + 49*t*Math.sin(angle))
           const [r,g,b] = ctx.getImageData(x,y,1,1).data
-          return r > 175 && g > 140 && r > b + 55
+          // The yellow quadrant can look gold after encoding. A straight
+          // trail also has dark outlines on both sides of its centerline.
+          if (!rotating) {
+            const outline = dy => ctx.getImageData(x,y+dy,1,1).data[1]
+            if (g - Math.max(outline(-4),outline(3)) < 45) return false
+          }
+          return r > 190 && g > 160 && r > b + 55
         })
       }
       return [samples(document.querySelector('#demoCanvas'), false),

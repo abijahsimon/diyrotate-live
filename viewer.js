@@ -149,12 +149,23 @@
     disk.width = disk.height = 400;
     const d = disk.getContext("2d");
     const tau = 2 * Math.PI;
-    const colors = ["#72bce7", "#f5ce66", "#b4a0dc", "#ec846c"];
-    const w = backdrop.width / 2, h = backdrop.height / 2;
-    colors.forEach((color, i) => {
-      bg.fillStyle = color;
-      bg.fillRect(i % 2 * w, Math.floor(i / 2) * h, w, h);
-    });
+    const shade = bg.createRadialGradient(384, 256, 40, 384, 256, 510);
+    shade.addColorStop(0, "#123c41");
+    shade.addColorStop(1, "#09272e");
+    bg.fillStyle = shade;
+    bg.fillRect(0, 0, 768, 512);
+    bg.strokeStyle = "rgba(44, 126, 132, .42)";
+    bg.lineWidth = 1;
+    bg.beginPath();
+    for (let x = 0; x < 768; x += 32) {
+      bg.moveTo(x + 0.5, 0);
+      bg.lineTo(x + 0.5, 512);
+    }
+    for (let y = 0; y < 512; y += 32) {
+      bg.moveTo(0, y + 0.5);
+      bg.lineTo(768, y + 0.5);
+    }
+    bg.stroke();
     d.translate(200, 200);
     const metal = d.createLinearGradient(-150, -190, 150, 190);
     metal.addColorStop(0, "#087971");
@@ -169,6 +180,22 @@
     d.shadowOffsetY = 4;
     d.fill();
     d.shadowColor = "transparent";
+    d.save();
+    d.clip();
+    const quadrants = [
+      [-200, -200, "#2781e3", "#144ba4"],
+      [0, -200, "#f14a42", "#be2232"],
+      [-200, 0, "#21b574", "#008149"],
+      [0, 0, "#ffdc39", "#e7a611"]
+    ];
+    for (const [x, y, base, edge] of quadrants) {
+      const color = d.createRadialGradient(0, 0, 0, 0, 0, 193);
+      color.addColorStop(0, base);
+      color.addColorStop(1, edge);
+      d.fillStyle = color;
+      d.fillRect(x, y, 200, 200);
+    }
+    d.restore();
     const grain = document.createElement("canvas");
     grain.width = grain.height = 400;
     const g = grain.getContext("2d");
@@ -192,9 +219,9 @@
       d.lineWidth = width;
       d.stroke();
     }
-    ring(189, "#299e91", 1.5);
+    ring(189, "#ffffff80", 1.5);
     ring(187, "rgba(1, 43, 40, .65)", 1);
-    for (const r of [42, 80, 118]) ring(r, "#daeee7", 1.25);
+    for (const r of [42, 80, 118]) ring(r, "#ffffffd9", 1.25);
     d.strokeStyle = "rgba(207, 232, 219, .63)";
     d.lineWidth = 0.7;
     d.beginPath();
@@ -203,7 +230,7 @@
     d.moveTo(0, -127);
     d.lineTo(0, 127);
     d.stroke();
-    d.fillStyle = "#e4f0df";
+    d.fillStyle = "#ffffff";
     for (let i = 0; i < 144; i++) {
       d.save();
       d.rotate(i * tau / 144);
